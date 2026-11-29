@@ -65,7 +65,8 @@ extension App {
         case .expanded:
             let (w, h) = expandedSize()
             let k = 1 + expandedSwell                                          // hover / press swell: the whole island scales
-            return r(mid - w * k / 2, w * k, h * k)
+            let (sw, sh) = ((w * k).rounded(), (h * k).rounded())              // whole points: text stays sharp at rest
+            return r(mid - sw / 2, sw, sh)
         }
     }
 

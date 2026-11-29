@@ -25,7 +25,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var idleHold: IdleHold? { didSet { pasteKey.enabled = idleHold != nil } }     // the empty notch is held down (see App+Note.swift)
     let pasteKey = PasteKey()
     var note: String?                    // pasted text shown until it is clicked
-    var noteSizeCache: (text: String, screen: CGSize, w: CGFloat, h: CGFloat)?
+    var noteSizeCache: (text: String, screen: CGSize, notch: CGFloat, w: CGFloat, h: CGFloat)?
 
     // spring-driven window size (smooth, interruptible, velocity-preserving)
     var link: CADisplayLink?

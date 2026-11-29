@@ -185,6 +185,8 @@ extension App {
     var liveActivity: Bool { hudActive || banner != nil || alertText != nil || !acts.isEmpty }
     /// Space beside the notch when a single activity shows its icon on the left and its detail on the right.
     func wingWidth(_ k: ActKind) -> CGFloat {
+        // a file's type tag needs room for its whole text, or it slips under the hardware notch
+        if case .file = k { return max(50, (slotItem(k)?.detailSize.width ?? 0) + 26) }
         switch k { case .timer, .calendar, .transfer: return 66; case .charging: return 58; case .lowBattery: return 62; case .airpods: return 44; default: return 50 }
     }
     /// Charging and low battery show their percentage (not an icon) in the narrow slots beside the notch.

@@ -216,6 +216,7 @@ final class Content: Flip {
     private var lastVisibilityBody: Body?                 // the body the last `applyVisibility` showed
     private var lastVisibilityLyrics = false
     private var lastAlpha: [ObjectIdentifier: CGFloat] = [:]
+    private var liveCards: Set<ObjectIdentifier>?         // the cards with something on them (see `showCards`)
 
     private var cardKey = "", trackKey = ""
     private var change: (card: Bool, direction: CGFloat)?       // set by `transition(to:)`, played by the next visibility pass
@@ -560,7 +561,21 @@ final class Content: Flip {
         }
         if arriving.contains(ObjectIdentifier(bGlyph)) { bGlyph.replay() }       // the charge pours in
         if arriving.contains(ObjectIdentifier(bRing)) { bRing.replay() }
+        showCards(with: want.filter { $0.1 }.map { $0.0 })
         playChange(want: want, arriving: arriving, leaving: leaving, swapping: swapping)
+    }
+
+    /// A card with nothing to show is hidden once it has faded out: its controls (still there, only transparent) must not
+    /// answer the pointer with a highlight or a tooltip where the island used to be.
+    private func showCards(with shown: [NSView]) {
+        let live = Set(shown.compactMap { $0.superview as? CardView }.map { ObjectIdentifier($0) })
+        for card in cards.values where live.contains(ObjectIdentifier(card)) { card.isHidden = false }
+        guard live != liveCards else { return }
+        liveCards = live
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            for card in self.cards.values where !(self.liveCards?.contains(ObjectIdentifier(card)) ?? true) { card.isHidden = true }
+        }
     }
 
     /// Moves the new content of a changed card (or song) into place, and the old one out of the way.

@@ -29,7 +29,8 @@ extension App {
         icon.setFile(u)
         let tag = makeLabel(12, .semibold, fileTagColor(icon.kind), align: .center)
         tag.stringValue = icon.kind.tag(for: u)
-        let it = SlotItem(icon: icon, detail: tag, detailSize: CGSize(width: 38, height: 16))
+        // as wide as its text: "XLSX" or "PAGES" need more than "PDF"
+        let it = SlotItem(icon: icon, detail: tag, detailSize: CGSize(width: min(60, ceil(tag.fittingSize.width)), height: 16))
         slotItems[k] = it
         return it
     }

@@ -15,6 +15,9 @@ enum Tone {
     static let secondary: CGFloat = 0.55
 }
 
+/// For what keeps moving as long as something plays or runs: 60 frames a second looks the same as 120 and costs half.
+let ambientFrameRate = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+
 /// Rounded album-art tile; shows a music-note placeholder until an image arrives.
 final class ArtView: NSView {
     private let note = NSImageView()
@@ -140,11 +143,19 @@ final class EqView: NSView {
     }
 
     private func show(duration: CFTimeInterval, timing: CAMediaTimingFunction) {
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(duration)
-        CATransaction.setAnimationTimingFunction(timing)
-        for i in 0..<5 { bars[i].transform = CATransform3DMakeScale(1, max(0.12, min(1, levels[i])), 1) }
-        CATransaction.commit()
+        for i in 0..<5 {
+            let bar = bars[i]
+            let from = bar.presentation()?.transform ?? bar.transform
+            let to = CATransform3DMakeScale(1, max(0.12, min(1, levels[i])), 1)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            bar.transform = to
+            CATransaction.commit()
+            let a = CABasicAnimation(keyPath: "transform")
+            a.fromValue = NSValue(caTransform3D: from); a.toValue = NSValue(caTransform3D: to)
+            a.duration = duration; a.timingFunction = timing
+            a.preferredFrameRateRange = ambientFrameRate
+            bar.add(a, forKey: "level")
+        }
     }
 
     private func setFake(_ on: Bool) {
@@ -212,15 +223,25 @@ final class ProgressBar: FocusableControl {
         let creeping = width >= from && width - from < 6
         a.duration = creeping ? 0.12 : 0.3
         a.timingFunction = creeping ? Motion.linear : Motion.appear
+        if creeping { a.preferredFrameRateRange = ambientFrameRate }
         fill.add(a, forKey: "progress")
     }
     private func thicken() {
         let h = lineH
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(Motion.reduce ? 0 : 0.22)
-        CATransaction.setAnimationTimingFunction(Motion.appear)
-        for l in [track, fill] { l.bounds.size.height = h; l.cornerRadius = h / 2 }
-        CATransaction.commit()
+        for l in [track, fill] {
+            let shown = l.presentation() ?? l
+            let (fromH, fromR) = (shown.bounds.height, shown.cornerRadius)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            l.bounds.size.height = h; l.cornerRadius = h / 2
+            CATransaction.commit()
+            guard !Motion.reduce, window != nil else { continue }
+            // only the height: an animation of the whole bounds would cut off the width's own (the playback creeping on)
+            for (key, from, to) in [("bounds.size.height", fromH, h), ("cornerRadius", fromR, h / 2)] {
+                let a = CABasicAnimation(keyPath: key)
+                a.fromValue = from; a.toValue = to; a.duration = 0.22; a.timingFunction = Motion.appear
+                l.add(a, forKey: key)
+            }
+        }
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -523,6 +544,7 @@ final class TimerRing: NSView {
             guard abs(to - from) < 0.05, window != nil, !Motion.reduce else { prog.removeAnimation(forKey: "creep"); return }
             let a = CABasicAnimation(keyPath: "strokeEnd")
             a.fromValue = from; a.toValue = to; a.duration = 0.12; a.timingFunction = Motion.linear
+            a.preferredFrameRateRange = ambientFrameRate
             prog.add(a, forKey: "creep")
         }
     }

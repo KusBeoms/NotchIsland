@@ -193,6 +193,11 @@ final class FilePreviewView: NSView {
     // A tile is a picture of the file: presses go to what it sits on.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    // ... and to VoiceOver it is one picture (labelled with the file's name), not its symbol and tag read apart.
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .image }
+    override func accessibilityChildren() -> [Any]? { [] }
+
     override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize != frame.size
         super.setFrameSize(newSize)
