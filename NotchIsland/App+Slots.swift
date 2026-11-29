@@ -155,7 +155,10 @@ extension App {
         c.needsLayout = true
         let nowIDs = Set(now.map { ObjectIdentifier($0) })
         let stale = usedViews.filter { !nowIDs.contains(ObjectIdentifier($0)) }
-        for v in stale { fade(v, to: 0) }
+        for v in stale {
+            // an opening card takes the row's place at once: what is left in the row goes quickly
+            if v.superview === rowView && shape == .expanded { v.fade(to: 0, duration: 0.07, timing: Motion.leave) } else { fade(v, to: 0) }
+        }
         // what fades out beside the notch keeps riding on its edge
         func departing(_ list: [NSView], _ old: NSView?) -> [NSView] {
             (list + [old].compactMap { $0 }).filter { !nowIDs.contains(ObjectIdentifier($0)) && $0.superview === c }

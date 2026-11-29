@@ -444,7 +444,8 @@ final class Content: Flip {
         let w = size.width
         // Lyrics replace the media card's content in place, at the card's own size.
         // The cover and the level bars stay in a column on the left; the lyrics take the rest.
-        let sideW: CGFloat = lyricsVisible ? pad + 48 + 4 : 0
+        // (The pane keeps that place while hidden too: lyrics fading out must not spread under the returning cover.)
+        let sideW: CGFloat = pad + 48 + 4
         let paneH = max(0, size.height - top - 8)
         lyricsPane.frame = NSRect(x: sideW, y: top, width: max(0, w - sideW), height: paneH)
         let oldArt = art.frame, oldEq = bodyEq.frame
@@ -471,9 +472,10 @@ final class Content: Flip {
                                       : NSRect(x: w - pad - 24, y: cy + 6, width: 24, height: 28)
         if slideSideColumn {
             slideSideColumn = false
-            if let card = cards[.media], window != nil, oldArt.width > 0 {      // the cover and the bars travel to their new spots
-                art.travel(from: card.convert(oldArt, to: nil))
-                bodyEq.travel(from: card.convert(oldEq, to: nil))
+            if let card = cards[.media], window != nil, oldArt.width > 0 {
+                art.travel(from: card.convert(oldArt, to: nil))       // the cover travels to its new spot
+                // the bars' two spots are across the card from each other: they reappear there instead of flying over the text
+                if bodyEq.frame != oldEq { bodyEq.fade(to: bodyEq.alphaValue, duration: 0.22, delay: 0.1, timing: Motion.appear, from: 0) }
             }
         }
     }
