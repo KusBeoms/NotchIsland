@@ -95,6 +95,8 @@ extension App {
             c.hBar.set(level, animated: true)
         }
 
+        if let note { c.noteView.text = note }       // kept after dismissal so it can fade out
+
         // alert
         setText(c.alertL, alertText ?? "")
 

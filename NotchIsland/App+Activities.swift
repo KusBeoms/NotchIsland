@@ -62,7 +62,7 @@ extension App {
     }
 
     /// The dial is shown along the bottom of an open activity card when there is more than one activity to choose from.
-    var dialShown: Bool { !hudActive && !dropping && banner == nil && alertText == nil && acts.count >= 2 && cardKind != nil }
+    var dialShown: Bool { !hudActive && !dropping && note == nil && banner == nil && alertText == nil && acts.count >= 2 && cardKind != nil }
     var dialMargin: CGFloat { (shape == .expanded && dialShown) ? 62 : 0 }       // room under the island for the dial's ticks
     var scrollHolding: Bool { dialShown && shape == .expanded && Date().timeIntervalSince(lastScrollAt) < 1.0 }
 
@@ -70,6 +70,7 @@ extension App {
     /// is a little magnet, the long ticks (the running activities) also tap the trackpad, and when it stops it settles on the
     /// nearest activity.
     func handleScroll(_ e: NSEvent) {
+        if body == .note { c.noteView.scroll(by: -e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 10)); return }
         guard e.hasPreciseScrollingDeltas, abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) else { return }   // sideways swipes only
         let finger = e.isDirectionInvertedFromDevice ? e.scrollingDeltaX : -e.scrollingDeltaX     // fingers moving left < 0
         if hudActive {                                                       // volume / brightness HUD: sideways = the slider
@@ -166,6 +167,7 @@ extension App {
     var body: Body {
         if hudActive { return .hud }
         if dropping { return .drop }
+        if note != nil { return .note }
         if banner != nil { return .banner }
         if timer.finished, cardKind == .timer { return .timer }
         if alertText != nil { return .alert }

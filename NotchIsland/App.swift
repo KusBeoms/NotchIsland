@@ -22,6 +22,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var longPressTimer: Timer?
     var sensorRecognizer = SensorGestureRecognizer()                 // light-sensor cover -> tap / hold / double tap (see SensorGesture.swift)
     var lyricsHoldFired = false          // this press already toggled the lyrics: its release must not also close the island
+    var idleHold: IdleHold? { didSet { pasteKey.enabled = idleHold != nil } }     // the empty notch is held down (see App+Note.swift)
+    let pasteKey = PasteKey()
+    var note: String?                    // pasted text shown until it is clicked
 
     // spring-driven window size (smooth, interruptible, velocity-preserving)
     var link: CADisplayLink?
@@ -328,6 +331,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let s = self else { return }
             if s.lyricsVisible { s.playPauseTapped() } else { s.openSourceApp() }
         }
+        pasteKey.onPaste = { [weak self] in self?.pasteNote() }
         setupStatusItem()
         keyTap.onKey = { [weak self] code, down, fine in self?.handleMediaKey(code, down, fine) ?? false }
         setupKeyTap()

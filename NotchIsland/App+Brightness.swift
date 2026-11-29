@@ -46,6 +46,7 @@ extension App {
         lastSensorSample = 0; lastSensorReading = 0
         sensorRecognizer.cancel()                  // not `sensorTouchEnded()`: that would turn the lifted finger into a tap
         pressing = false
+        releaseSensorHold()
         releaseAutoBrightness()
     }
     func releaseAutoBrightness() {

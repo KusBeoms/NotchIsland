@@ -12,8 +12,8 @@ extension App {
         if !pinned { selected = nil; locked = false; lyricsRequested = false }     // so an ended activity also releases the lock
         if mirrorHidden { return .collapsed }                          // nothing to draw: state is kept, the loop rests
         if missionControl { return acts.isEmpty ? .collapsed : .activity }   // pinned / locked state is kept, only hidden meanwhile
-        if forceOpen || pinned || hudActive || dropping { return .expanded }
-        if pressing || Date() < popUntil { return .pressed }
+        if forceOpen || pinned || hudActive || dropping || note != nil { return .expanded }
+        if pressing || idleHold != nil || Date() < popUntil { return .pressed }
         if Date() < hoverUntil { return .peek }       // hovering only nudges it; a long press opens it
         if !acts.isEmpty { return .activity }
         return .collapsed

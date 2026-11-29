@@ -59,6 +59,7 @@ extension App {
         longPressTimer?.invalidate(); longPressTimer = nil
         pressing = false; pressedWhileExpanded = false; lyricsHoldFired = false
         popUntil = .distantPast
+        idleHold = nil
         sensorRecognizer.cancel()
     }
 

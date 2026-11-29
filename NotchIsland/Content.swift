@@ -43,7 +43,7 @@ class FileDragView: NSView, NSDraggingSource {
 
 /// `.info` is the one generic card of the activities that only report something: an icon, two lines, a value on the right and
 /// optionally a thin progress bar (microphone / camera in use, the next calendar event, a download).
-enum Body { case none, hud, banner, alert, media, timer, file, drop, info }
+enum Body { case none, hud, banner, alert, media, timer, file, drop, info, note }
 enum LevelKind { case volume, brightness }
 
 /// Everything that can be a live activity, in the order they are listed when several run at once.
@@ -256,6 +256,8 @@ final class Content: Flip {
     let iBar = ThinBar()
     var infoShowsBar = false
     var iIconName = ""
+    // note body: pasted text (see PasteNote.swift)
+    let noteView = NoteView(frame: .zero)
     // drop body: shown while a file is being dragged towards the notch
     let dropIcon = NSImageView()
     let dropHint = makeLabel(14, .medium, NSColor(white: 1, alpha: 0.75))
@@ -281,7 +283,7 @@ final class Content: Flip {
         [art, titleL, artistL, bodyEq, progress, elapsedL, remainL,
          prevB, playB, nextB, pauseB, cancelB, tLabel, tTime, alertL, bTitle, bPct, bGlyph, bAir, bRing, aTitle, aState, aBattery, hIcon, hBar]
             + [fIcon, fName, fSub, fRevealB, fRemoveB, lyricsPane, lyricsB, dropIcon, dropHint]
-            + [iIcon, iTitle, iSub, iTrail, iBar]
+            + [iIcon, iTitle, iSub, iTrail, iBar, noteView]
     }
 
     /// Cover + title + artist: tapping it opens the app that is playing.
@@ -375,6 +377,8 @@ final class Content: Flip {
         iSub.frame = NSRect(x: ix, y: top + 22, width: max(0, w - ix - pad), height: 16)
         iTrail.frame = NSRect(x: w - pad - trailW, y: top, width: trailW, height: 22)
         iBar.frame = NSRect(x: pad, y: top + 46, width: max(0, w - 2 * pad), height: 6)
+        // note
+        noteView.frame = NSRect(x: NoteView.pad, y: top, width: max(0, w - 2 * NoteView.pad), height: max(0, bounds.height - top - 12))
         // drop hint
         dropIcon.frame = NSRect(x: pad, y: top + 6, width: 36, height: 36)
         dropHint.frame = NSRect(x: pad + 46, y: top + 14, width: max(0, w - pad * 2 - 46), height: 20)
@@ -406,6 +410,7 @@ final class Content: Flip {
             (dropIcon, expanded && b == .drop), (dropHint, expanded && b == .drop),
             (iIcon, expanded && b == .info), (iTitle, expanded && b == .info), (iSub, expanded && b == .info),
             (iTrail, expanded && b == .info), (iBar, expanded && b == .info && infoShowsBar),
+            (noteView, expanded && b == .note),
         ]
         // When one card replaces another only the incoming views fade in; the outgoing ones leave at once. Fading both at the
         // same time shows two half-transparent cards over each other, which reads as a flash.

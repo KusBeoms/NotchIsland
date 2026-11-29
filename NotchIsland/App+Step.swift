@@ -26,7 +26,8 @@ extension App {
         // a locked island that rests with nothing playing or counting needs no more than the idle rate
         let restingLocked = locked && shape == .expanded && atRest && media?.playing != true && !timer.running
         let lyricsMoving = lyricsVisible && c.lyricsPane.needsAdvance(at: lyricsPlaybackTime, playing: media?.playing ?? false)
-        return lyricsMoving || (shape != .collapsed && !restingLocked) || !atRest || hudActive || pressing || dragActive || dropping || scrollHolding || alertText != nil || banner != nil
+        let restingNote = body == .note && shape == .expanded && atRest
+        return lyricsMoving || (shape != .collapsed && !restingLocked && !restingNote) || !atRest || hudActive || pressing || dragActive || dropping || scrollHolding || alertText != nil || banner != nil
     }
 
     // MARK: periodic work
@@ -134,6 +135,7 @@ extension App {
             }
         }
         sensorTick()                                  // a long cover or a waiting tap matures with time, not with a light change
+        if case .sensor(let since)? = idleHold, now.timeIntervalSince(since) > Self.sensorHoldLimit { idleHold = nil }
         if let t = bannerHideAt, now > t {                      // a timed banner (AirPods connecting) goes away by itself
             bannerHideAt = nil
             banner = nil; if selected == nil && alertText == nil { pinned = false }

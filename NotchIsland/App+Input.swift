@@ -34,6 +34,7 @@ extension App {
     /// Finger down: react at once (swell; the trackpad's own click is the only haptic). With something running, a quick tap opens it on release,
     /// and holding opens it after 0.25s without waiting for the release. With nothing running it pops out and back.
     func pressBegan() {
+        if note != nil { dismissNote(); return }     // a click on the note removes it at once
         pressKind = kindAtMouse()
         pressedWhileExpanded = (shape == .expanded)
         lyricsHoldFired = false
@@ -52,7 +53,8 @@ extension App {
             }
             return
         }
-        if !liveActivity {                           // nothing to show: pop out a little and go straight back in
+        if !liveActivity {                           // nothing to show: pop out a little, and stay out while held
+            idleHold = .pointer
             popUntil = Date().addingTimeInterval(0.22)
             return
         }
@@ -72,12 +74,13 @@ extension App {
 
     /// The pointer travelled past the drag threshold while pressed: that is a drag, so the long press must not fire later and
     /// a release afterwards is no tap either. (A file drag starts through `onDragBegan`, which also ends here.)
-    func pressMoved() { cancelPress() }
+    func pressMoved() { if idleHold == nil { cancelPress() } }     // an empty notch has nothing to drag: the hold survives a wobble
 
     func pressEnded(inside: Bool) {
         longPressTimer?.invalidate(); longPressTimer = nil
         let wasPressing = pressing
         pressing = false
+        if idleHold == .pointer { idleHold = nil }
         if wasPressing && inside && liveActivity {   // a quick tap (trackpad click / tap-to-click) opens it
             selected = pressKind
             pinned = true
@@ -114,7 +117,8 @@ extension App {
         haptic(.alignment)
         let context = sensorContext
         if context == .closed {
-            if !liveActivity { popUntil = Date().addingTimeInterval(0.22) } else { pressing = true }
+            if !liveActivity && note == nil { popUntil = Date().addingTimeInterval(0.22); idleHold = .sensor(since: Date()) }
+            else { pressing = true }
         }
         longPressTimer?.invalidate(); longPressTimer = nil
         runSensor(sensorRecognizer.down(at: hardwareSeconds(), context: context, map: SensorGestureMap(Settings.sensorGestureMap)))
@@ -123,6 +127,7 @@ extension App {
     /// Uncovered: a short cover is a tap (or the first half of a double tap).
     func sensorTouchEnded() {
         pressing = false
+        releaseSensorHold()
         runSensor(sensorRecognizer.up(at: hardwareSeconds()))
     }
 

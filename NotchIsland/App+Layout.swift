@@ -73,6 +73,7 @@ extension App {
     func expandedSize() -> (w: CGFloat, h: CGFloat) {
         switch body {
         case .hud:    return (284, notchH + 40)                     // dropped below the notch
+        case .note:   return noteSize(note ?? "")
         case .banner:
             if case .airpods? = displayBanner { return (expandedCardWidth, notchH + 64) }
             return (notchW + 2 * bannerWing, notchH)

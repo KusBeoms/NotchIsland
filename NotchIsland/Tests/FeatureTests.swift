@@ -428,3 +428,29 @@ sensorOffApp.step()
 assert(!sensorOffApp.sensorWasOn && sensorOffApp.lux == -1 && !sensorOffApp.darkLatched)
 Settings.sensorGestureMap = [:]
 print("Mirroring checks passed")
+
+// Holding the empty notch keeps it popped out; Command-V then pins the text until a click.
+let noteApp = makeTestApp()
+noteApp.pasteNote("ignored")
+assert(noteApp.note == nil)                          // only while held
+noteApp.pressBegan()
+noteApp.popUntil = .distantPast
+noteApp.pressMoved()
+assert(noteApp.idleHold == .pointer && noteApp.desiredShape() == .pressed)
+noteApp.pressEnded(inside: true)
+assert(noteApp.idleHold == nil && noteApp.desiredShape() == .collapsed)
+noteApp.pressBegan()
+noteApp.pasteNote("\n  \n")
+assert(noteApp.note == nil && noteApp.idleHold != nil)
+noteApp.pasteNote("hello\nworld\n")
+noteApp.pressEnded(inside: true)
+assert(noteApp.note == "hello\nworld" && noteApp.body == .note && noteApp.desiredShape() == .expanded)
+assert(noteApp.dismissIsland() && noteApp.note != nil)       // outside click / Esc leave it
+noteApp.pressBegan()
+noteApp.pressEnded(inside: true)
+assert(noteApp.note == nil && noteApp.desiredShape() == .collapsed)
+noteApp.sensorTouchBegan()
+assert(noteApp.idleHold != nil)
+noteApp.sensorTouchEnded()
+assert(noteApp.idleHold == nil)
+print("Pasted note checks passed")
