@@ -14,6 +14,10 @@ func makeTestApp() -> App {
     app.inputIdleSeconds = { 1000 }
     app.lockProbe = { false }; app.mirrorInfo = { nil }                  // no real session / display queries              // the real session's input must not decide what a test sees
     app.notchPointerProbe = { false }                                    // nor the real pointer
+    app.pointer = { NSPoint(x: -10_000, y: -10_000) }
+    // pasted text and discarded files stay in a throwaway folder, never in the real app folder or the Trash
+    app.pasteDirectory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ni-paste-\(getpid())-\(UUID().uuidString)")
+    app.discardFile = { try? FileManager.default.removeItem(at: $0) }
     // Keep step() from querying real hardware or launching background helpers.
     let later = CFAbsoluteTimeGetCurrent() + 3600
     app.tAppearance = later; app.tFiles = later; app.tVolume = later

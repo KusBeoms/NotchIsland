@@ -191,6 +191,7 @@ extension App {
         // file card
         if case .file(let u)? = kind, c.fileShown != u {
             c.fileShown = u
+            c.fileIsPasted = isPasted(u)
             c.fIcon.setFile(u)
             setText(c.fName, u.lastPathComponent)
             setText(c.fSub, fileSubtitle(u))

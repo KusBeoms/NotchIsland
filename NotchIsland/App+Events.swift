@@ -77,7 +77,7 @@ extension App {
     func accessibilityLabels() {
         let labels: [(NSButton, String)] = [(c.prevB, "이전 곡"), (c.playB, "재생 / 일시정지"), (c.nextB, "다음 곡"),
                                             (c.pauseB, "타이머 일시정지 / 계속"), (c.cancelB, "타이머 취소"),
-                                            (c.fOpenB, "파일 열기"), (c.fRevealB, "Finder에서 보기"), (c.fRemoveB, "주머니에서 빼기")]
+                                            (c.fViewB, "붙여넣은 글 크게 보기"), (c.fOpenB, "파일 열기"), (c.fRevealB, "Finder에서 보기"), (c.fRemoveB, "주머니에서 빼기")]
         for (b, t) in labels { b.setAccessibilityLabel(t); b.toolTip = t }
         view.dial.setAccessibilityLabel("활동 전환")
         view.dial.toolTip = "드래그하거나 가로로 스크롤하여 활동 전환"

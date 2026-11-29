@@ -73,8 +73,9 @@ struct StepRateTests {
         assert(!MirrorPolicy.shouldHide([], enabled: true))
 
         let entered = Date()
-        assert(!HoverDwell.met(enteredAt: entered, now: entered.addingTimeInterval(0.05), alreadyOpen: false))
-        assert(HoverDwell.met(enteredAt: entered, now: entered.addingTimeInterval(0.12), alreadyOpen: false))
+        assert(!HoverDwell.met(enteredAt: entered, now: entered.addingTimeInterval(0.01), alreadyOpen: false))     // a flick across
+        assert(HoverDwell.met(enteredAt: entered, now: entered.addingTimeInterval(0.04), alreadyOpen: false))      // answered at once
+        assert(HoverDwell.dwell < 0.05 && HoverDwell.tickAfter >= 0.1)                                            // the tick still waits
         assert(HoverDwell.met(enteredAt: entered, now: entered, alreadyOpen: true))
 
         assert(!HoverDwell.hasLeft(leftAt: entered, now: entered.addingTimeInterval(0.05)) && HoverDwell.hasLeft(leftAt: entered, now: entered.addingTimeInterval(0.08)))

@@ -38,6 +38,9 @@ extension App {
 
     // MARK: geometry (screen coordinates, y up)
 
+    /// How much lower the island hangs while the pointer is on it, and while it is held.
+    static let peekDrop: CGFloat = 4, pressDrop: CGFloat = 7
+
     var notchLeft: CGFloat { screen.frame.midX - notchW / 2 }
     var notchRight: CGFloat { screen.frame.midX + notchW / 2 }
     /// Height of the compact island. Charging on its own stays within the menu bar (no taller than the notch).
@@ -60,8 +63,8 @@ extension App {
         switch s {
         case .collapsed: return r(notchLeft, notchW, notchH)
         case .activity:  return n == 0 ? r(notchLeft, notchW, notchH) : compact(extra: 0, h: compactH)
-        case .peek:      return compact(extra: 24, h: n == 0 ? notchH : compactH)           // swells sideways only
-        case .pressed:   return compact(extra: 44, h: n == 0 ? notchH + 6 : compactH)      // idle press: sideways AND a little down
+        case .peek:      return compact(extra: 24, h: (n == 0 ? notchH : compactH) + App.peekDrop)     // wider and a little lower: it reaches for the pointer
+        case .pressed:   return compact(extra: 44, h: (n == 0 ? notchH : compactH) + App.pressDrop)    // held: more of both
         case .expanded:
             let (w, h) = expandedSize()
             let k = 1 + expandedSwell                                          // hover / press swell: the whole island scales

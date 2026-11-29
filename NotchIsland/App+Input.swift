@@ -37,6 +37,7 @@ extension App {
         notchPress = false
         defer { wake() }                             // react in this frame, not at the loop's next tick
         if note != nil { dismissNote(); return }     // a click on the note removes it at once
+        islandHeld = true                            // while held down, Command-V pastes into the pocket
         pressKind = kindAtMouse()
         pressedWhileExpanded = (shape == .expanded)
         notchPress = pressedWhileExpanded && overRealNotch
@@ -79,12 +80,13 @@ extension App {
 
     /// The pointer travelled past the drag threshold while pressed: that is a drag, so the long press must not fire later and
     /// a release afterwards is no tap either. (A file drag starts through `onDragBegan`, which also ends here.)
-    func pressMoved() { if idleHold == nil { cancelPress() } }     // an empty notch has nothing to drag: the hold survives a wobble
+    func pressMoved() { if idleHold == nil { cancelPress(); islandHeld = true } }     // an empty notch has nothing to drag: the hold survives a wobble (and Command-V still pastes)
 
     func pressEnded(inside: Bool) {
         notchPress = false
         defer { wake(); if pinned || locked || pinOutline != nil { updateLockBorder() } }
         longPressTimer?.invalidate(); longPressTimer = nil
+        islandHeld = false
         let wasPressing = pressing
         pressing = false
         if idleHold == .pointer { idleHold = nil }

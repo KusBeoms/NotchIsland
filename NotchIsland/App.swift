@@ -22,9 +22,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var longPressTimer: Timer?
     var sensorRecognizer = SensorGestureRecognizer()                 // light-sensor cover -> tap / hold / double tap (see SensorGesture.swift)
     var lyricsHoldFired = false          // this press already toggled the lyrics: its release must not also close the island
-    var idleHold: IdleHold? { didSet { pasteKey.enabled = idleHold != nil } }     // the empty notch is held down (see App+Note.swift)
+    var idleHold: IdleHold? { didSet { pasteKey.enabled = idleHold != nil || islandHeld } }     // the empty notch is held down (see App+Note.swift)
+    var islandHeld = false { didSet { pasteKey.enabled = idleHold != nil || islandHeld } }      // the pointer is held down on the island
     let pasteKey = PasteKey()
-    var note: String?                    // pasted text shown until it is clicked
+    var pasteDirectory = App.defaultPasteDirectory               // where pasted text is saved as files (tests replace it)
+    var discardFile: (URL) -> Void = { try? FileManager.default.trashItem(at: $0, resultingItemURL: nil) }     // to the Trash (tests replace it)
+    var note: String?                    // text shown large until it is clicked (a pasted file's "view")
     var noteSizeCache: (text: String, screen: CGSize, notch: CGFloat, w: CGFloat, h: CGFloat)?
 
     // spring-driven window size (smooth, interruptible, velocity-preserving)
@@ -72,6 +75,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var lockProbe: () -> Bool = App.sessionScreenLocked                     // tests replace it
     var screenLocked = false           // the Mac's screen is locked: no peek, sensor gestures or new alerts meanwhile
     var hoverEnteredAt: Date?          // when the pointer reached the island (the peek waits `HoverDwell.dwell`)
+    var hoverTicked = false            // the haptic tick for this stay has been given
+    var pointer: () -> NSPoint = { NSEvent.mouseLocation }       // tests and harnesses say where the pointer is
+    var pointerInside = false, pointerOnNotch = false            // what `pointerMoved` last saw
     var islandSuppressed: Bool { mirrorHidden || screenLocked }
     var mirrorHidden = false           // the built-in display is mirrored: the island's windows are off screen (see Mirroring.swift)
     var mirrorInfo: () -> [DisplayMirrorInfo]? = MirrorPolicy.current        // tests replace it
@@ -278,6 +284,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let s = self, s.pinned else { return }
             s.dismissIsland()                        // click anywhere outside the island closes it
         }
+        watchPointer()
         if ProcessInfo.processInfo.environment["NI_TEST_SIGNALS"] != nil {     // test hook: simulate the sensor
             signal(SIGUSR1, SIG_IGN); signal(SIGUSR2, SIG_IGN); signal(SIGWINCH, SIG_IGN); signal(SIGURG, SIG_IGN)
             signal(SIGHUP, SIG_IGN)
@@ -315,9 +322,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             v.fileForDrag = { [weak self] e in self?.fileForDrag(e) }
             v.onDragBegan = { [weak self] in self?.cancelPress() }
             v.onPressMoved = { [weak self] in self?.pressMoved() }
-            v.onDragFinished = { [weak self] u, taken in if taken { self?.fileRemove(u) } }   // taken out: it leaves the pocket
+            v.onDragFinished = { [weak self] u, taken in if taken { self?.fileRemove(u) } }   // taken out: it leaves the pocket (⌘ keeps it)
         }
-        wire(c.fOpenB, #selector(openFileTapped))
+        wire(c.fOpenB, #selector(openFileTapped)); wire(c.fViewB, #selector(viewFileTapped))
         wire(c.fRevealB, #selector(revealFileTapped)); wire(c.fRemoveB, #selector(removeFileTapped))
         c.hBar.onChange = { [weak self] v in self?.hudDragged(v) }
         c.progress.onScrub = { [weak self] f, final in self?.scrubbed(f, final: final) }

@@ -32,7 +32,7 @@ extension App {
     /// The pointer is on the real (hardware) notch.
     var overRealNotch: Bool {
         if let probe = notchPointerProbe { return probe() }
-        return NSRect(x: notchLeft, y: screen.frame.maxY - notchH, width: notchW, height: notchH + 4).contains(NSEvent.mouseLocation)
+        return NSRect(x: notchLeft, y: screen.frame.maxY - notchH, width: notchW, height: notchH + 4).contains(pointer())
     }
 
     func spring(_ s: SpringSpec) { stiffness = s.stiffness; damping = s.friction }
@@ -41,7 +41,7 @@ extension App {
         syncActivities()                             // the list must be current before deciding what is on screen
         let target = desiredShape()
         if target != shape {
-            if target == .peek && shape != .pressed { haptic(.alignment) }   // light tick when the pointer arrives
+            let was = shape
             shape = target
             if target != .expanded && panel.isKeyWindow { releaseKeyboardFocus() }
             if target == .expanded { fileInfo.removeAll(); c.fileShown = nil }   // size / folder may have changed since it was last opened
@@ -50,9 +50,10 @@ extension App {
             case .pressed:   spring(.press)
             case .peek:      spring(.peek)
             case .expanded:  spring(.open)
-            case .collapsed: spring(.close)
-            default:         spring(.compact)
+            case .collapsed: spring(was == .peek ? .unpeek : .close)
+            default:         spring(was == .peek ? .unpeek : .compact)
             }
+            mainP.shadow?.lifted = target == .peek || target == .pressed
         }
         let onNotch = overRealNotch
         if !onNotch && !pinClosing { swellSuppressed = false }
@@ -69,8 +70,16 @@ extension App {
         aimSprings()
     }
 
-    /// The band beside the notch the wings sit in: as tall as the compact island, as tall as the notch otherwise.
-    var bandTarget: CGFloat { shape == .expanded || shape == .collapsed ? notchH : compactH }
+    /// The band beside the notch the wings sit in: as tall as the compact island (the wings go down with it while it swells
+    /// under the pointer), as tall as the notch otherwise.
+    var bandTarget: CGFloat {
+        switch shape {
+        case .expanded, .collapsed: return notchH
+        case .peek:                 return compactH + App.peekDrop
+        case .pressed:              return compactH + App.pressDrop
+        default:                    return compactH
+        }
+    }
 
     /// Points the springs at the current shape and wakes the animation when anything has to move.
     func aimSprings() {

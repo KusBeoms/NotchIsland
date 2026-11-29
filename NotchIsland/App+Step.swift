@@ -112,30 +112,69 @@ extension App {
         }
     }
 
-    func step() {
-        tick += 1
-        let now = Date()
+    // MARK: hover
 
-        // hover: pointer inside the current shape (a little padded) nudges the island
-        let m = NSEvent.mouseLocation
+    /// The island's hover area: the current shape, a little padded, up to the screen's top edge.
+    var hoverZone: NSRect {
         let pad: CGFloat = shape == .expanded ? 8 : 4
         let hit = frame(for: shape).insetBy(dx: -pad, dy: -pad)
-        let probe = NSRect(x: hit.minX, y: hit.minY, width: hit.width, height: hit.height + 4) // include the screen's top edge
-        if probe.contains(m) && !islandSuppressed { hoverLeftAt = nil }
+        return NSRect(x: hit.minX, y: hit.minY, width: hit.width, height: hit.height + 4)
+    }
+
+    /// The pointer on the island nudges it (and keeps a HUD or a banner up). Run by the loop, and the moment the pointer
+    /// crosses the edge (`pointerMoved`).
+    func trackHover(_ now: Date) {
+        let inside = !islandSuppressed && hoverZone.contains(pointer())
+        if inside { hoverLeftAt = nil }
         else if hoverEnteredAt != nil {                // leaving counts only after a short grace, so a jittery edge does not restart the wait
             if hoverLeftAt == nil { hoverLeftAt = now }
-            if islandSuppressed || HoverDwell.hasLeft(leftAt: hoverLeftAt ?? now, now: now) { hoverEnteredAt = nil; hoverLeftAt = nil }
+            if islandSuppressed || HoverDwell.hasLeft(leftAt: hoverLeftAt ?? now, now: now) { hoverEnteredAt = nil; hoverLeftAt = nil; hoverTicked = false }
         }
-        if probe.contains(m) && !islandSuppressed {
-            if hoverEnteredAt == nil { hoverEnteredAt = now }
-            if HoverDwell.met(enteredAt: hoverEnteredAt ?? now, now: now, alreadyOpen: shape != .collapsed && shape != .activity) {
-                hoverUntil = now.addingTimeInterval(0.25)
+        if inside {
+            let since = hoverEnteredAt ?? now
+            hoverEnteredAt = since
+            if HoverDwell.met(enteredAt: since, now: now, alreadyOpen: shape != .collapsed && shape != .activity) {
+                hoverUntil = now.addingTimeInterval(HoverDwell.hold)
+                if !hoverTicked && shape == .peek && now.timeIntervalSince(since) >= HoverDwell.tickAfter { hoverTicked = true; haptic(.alignment) }
             }
             if case .airpods? = banner, let expires = bannerHideAt { bannerHideAt = max(expires, now.addingTimeInterval(1.2)) }
             if hudActive { hudUntil = max(hudUntil, now.addingTimeInterval(0.9)) }   // pointer on the HUD: keep it
         }
-        let overHUD = hudActive && probe.contains(m)
+        let overHUD = hudActive && inside
         if c.hBar.sliderMode != overHUD { c.hBar.sliderMode = overHUD }              // cells melt into a slider under the pointer
+    }
+
+    /// Mouse moves anywhere tell at once when the pointer reaches the island or leaves it: the loop alone would notice only
+    /// at its next tick (and rests at 20 a second).
+    func watchPointer() {
+        NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.pointerMoved() }
+        NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] e in self?.pointerMoved(); return e }
+    }
+
+    func pointerMoved() {
+        guard !islandSuppressed else { return }
+        let inside = hoverZone.contains(pointer()), onNotch = overRealNotch
+        guard inside != pointerInside || onNotch != pointerOnNotch else { return }     // only crossing an edge matters
+        let entered = inside && !pointerInside, left = !inside && pointerInside
+        pointerInside = inside; pointerOnNotch = onNotch
+        let now = Date()
+        trackHover(now)
+        if left { hoverUntil = min(hoverUntil, now.addingTimeInterval(HoverDwell.leaveGrace)) }
+        applyShape()
+        wake()
+        // what only time brings about happens on time, not at a later tick: the dwell being met, a left hover ending
+        guard entered || left else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (entered ? HoverDwell.dwell : HoverDwell.leaveGrace) + 0.002) { [weak self] in
+            guard let self else { return }
+            self.trackHover(Date()); self.applyShape()
+        }
+    }
+
+    func step() {
+        tick += 1
+        let now = Date()
+
+        trackHover(now)
 
         if due(&tLockCheck, 5) { applyLockState() }        // the lock notices are only hints: re-ask the session now and then
         if due(&tSensorConfig, 1) { sensorEnabled = SensorGestureMap(Settings.sensorGestureMap).anyGestureEnabled }
@@ -176,6 +215,8 @@ extension App {
         }
         if due(&tAppearance, 2) { view.dial.lightAppearance = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua }   // tick colour follows light / dark mode
         trackFileDrag(NSEvent.mouseLocation)
+        // a release that never arrived must not leave Command-V taken from the other apps
+        if islandHeld && NSEvent.pressedMouseButtons & 1 == 0 { islandHeld = false }
         if due(&tFiles, 5) { fileInfo.removeAll(); c.fileShown = nil }
         if due(&tVolume, 2) { pollVolume() }       // safety net only: volume changes normally arrive as events (watchVolume)
         if lyricsVisible {

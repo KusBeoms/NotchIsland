@@ -95,10 +95,14 @@ enum AlertTiming {
 
 // MARK: - Hover peek: the pointer must stay a moment
 
-/// Brushing past the notch on the way to the menu bar must not make the island jump out: the pointer has to rest on it for
-/// `dwell` first. Once the island is already out, staying on it needs no new wait.
+/// The island answers the pointer almost at once (a nudge costs nothing if it was only passing), but not a flick across it:
+/// `dwell` is that short. The haptic tick waits until the pointer has really stopped there (`tickAfter`), so brushing past on
+/// the way to the menu bar stays silent. Once the island is already out, staying on it needs no new wait.
 enum HoverDwell {
-    static let dwell: TimeInterval = 0.12
+    static let dwell: TimeInterval = 0.03
+    static let tickAfter: TimeInterval = 0.12
+    /// How long a hover lasts past the last look at the pointer (it is looked at again well before that).
+    static let hold: TimeInterval = 0.25
 
     static func met(enteredAt: Date, now: Date, alreadyOpen: Bool) -> Bool {
         alreadyOpen || now.timeIntervalSince(enteredAt) >= dwell

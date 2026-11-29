@@ -188,10 +188,10 @@ final class PinOutline {
             window.orderFrontRegardless()
             makeSticky(window)                                    // stays put while Spaces slide, like the island
         }
-        fade(to: 1, duration: 0.18)
+        fade(to: 1, duration: 0.1)
         guard streamIn, !Motion.reduce else { return }
-        let a = CABasicAnimation(keyPath: "strokeEnd")            // the dashes stream across from the left edge
-        a.fromValue = 0; a.toValue = 1; a.duration = 0.55; a.timingFunction = Motion.appear
+        let a = CABasicAnimation(keyPath: "strokeEnd")            // the dashes stream across from the left edge, quickly
+        a.fromValue = 0; a.toValue = 1; a.duration = 0.3; a.timingFunction = Motion.appear
         dashes.add(a, forKey: "stream")
     }
 

@@ -7,7 +7,7 @@ import IOKit.ps
 // MARK: - Content (flipped: y grows downward from the top of the island)
 
 /// A view that can pick up a file and drag it out. The file under the pointer is decided by `fileForDrag`; once the drop
-/// has been accepted somewhere else, `onDragFinished` is told (the file then leaves the pocket).
+/// has been accepted somewhere else, `onDragFinished` is told (the file then leaves the pocket, unless ⌘ was held).
 class FileDragView: NSView, NSDraggingSource {
     var fileForDrag: ((NSEvent) -> URL?)?
     var onDragBegan: (() -> Void)?
@@ -34,10 +34,17 @@ class FileDragView: NSView, NSDraggingSource {
         item.setDraggingFrame(NSRect(x: at.x - 24, y: at.y - 24, width: 48, height: 48), contents: img)
         beginDraggingSession(with: [item], event: event, source: self)
     }
+    // copy only, so the original is never moved away from where it is
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+    // ⌘ means "keep it" here: without this the system would turn it into an operation we do not offer and refuse the drop
+    func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        if let u = draggingURL { onDragFinished?(u, !operation.isEmpty) }
+        if let u = draggingURL { onDragFinished?(u, Self.leavesPocket(operation, modifiers: NSEvent.modifierFlags)) }
         draggingURL = nil
+    }
+    /// A file dropped somewhere has been taken out of the pocket, unless ⌘ was held to keep it.
+    static func leavesPocket(_ operation: NSDragOperation, modifiers: NSEvent.ModifierFlags) -> Bool {
+        !operation.isEmpty && !modifiers.contains(.command)
     }
 }
 
@@ -66,14 +73,32 @@ final class ShadowView: NSView {
     static let pad: CGFloat = 36                                  // room around the island for the blur
     var pathProvider: ((CGSize) -> CGPath)?
     private let shape = CAShapeLayer()
+    private static let rest: (opacity: Float, radius: CGFloat) = (0.4, 12), raised: (opacity: Float, radius: CGFloat) = (0.6, 17)
+    /// Under the pointer the island lifts off a little: a deeper, softer shadow.
+    var lifted = false {
+        didSet {
+            guard lifted != oldValue else { return }
+            let to = lifted ? Self.raised : Self.rest, from = shape.presentation() ?? shape
+            let (opacity, radius) = (from.shadowOpacity, from.shadowRadius)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            shape.shadowOpacity = to.opacity; shape.shadowRadius = to.radius
+            CATransaction.commit()
+            guard !Motion.reduce, window != nil else { return }
+            for (key, start, end) in [("shadowOpacity", CGFloat(opacity), CGFloat(to.opacity)), ("shadowRadius", radius, to.radius)] {
+                let a = CABasicAnimation(keyPath: key)
+                a.fromValue = start; a.toValue = end; a.duration = 0.18; a.timingFunction = Motion.appear
+                shape.add(a, forKey: key)
+            }
+        }
+    }
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.addSublayer(shape)
         shape.fillColor = NSColor.black.cgColor
         shape.shadowColor = NSColor.black.cgColor
-        shape.shadowOpacity = 0.4
-        shape.shadowRadius = 12
+        shape.shadowOpacity = Self.rest.opacity
+        shape.shadowRadius = Self.rest.radius
         shape.shadowOffset = CGSize(width: 0, height: -5)       // falls a little downwards
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -206,11 +231,13 @@ final class Content: Flip {
     var bannerSymbol = ""
     var fileShown: URL?
     static let dimmedAlpha: CGFloat = 0.35                  // a disabled button that is otherwise shown (file gone: open / reveal are off)
-    /// Enables / disables "Open" and "Reveal in Finder" and keeps their dimming in step with the fade logic below, which
-    /// would otherwise overwrite a dim set directly (the next visibility pass fades the alpha back to 1).
+    /// Enables / disables the file's actions and keeps their dimming in step with the fade logic below, which would
+    /// otherwise overwrite a dim set directly (the next visibility pass fades the alpha back to 1).
     func setFileActionsEnabled(_ enabled: Bool) {
-        if fOpenB.isEnabled != enabled { styleTextButton(fOpenB, primary: enabled) }   // a disabled main action is not lit up
-        for b in [fOpenB, fRevealB] {
+        // the main action is lit up (a pasted file's is "view", any other's "open"), unless it is disabled
+        styleTextButton(fViewB, primary: enabled)
+        styleTextButton(fOpenB, primary: enabled && !fileIsPasted)
+        for b in [fViewB, fOpenB, fRevealB] {
             b.isEnabled = enabled
             let key = ObjectIdentifier(b)
             if let shown = lastAlpha[key], shown > 0 { let a = enabled ? 1 : Self.dimmedAlpha; lastAlpha[key] = a; b.fade(to: a, duration: 0) }
@@ -284,7 +311,10 @@ final class Content: Flip {
         return l
     }()
     var alertSymbol = ""
-    // file body: a large tile, the name and where it lives; open it, show it in Finder, or let it go
+    // file body: a large tile, the name and where it lives; open it, show it in Finder, or let it go. A file made from
+    // pasted text shows its first line, and "view" (show it large here) takes the place of "show in Finder"
+    var fileIsPasted = false { didSet { if fileIsPasted != oldValue { cards[.file]?.needsLayout = true } } }
+    let fViewB = makeTextButton("보기", primary: true)
     let fIcon = FilePreviewView()
     let fName: NSTextField = { let l = makeLabel(15, .semibold, .white); l.lineBreakMode = .byTruncatingMiddle; return l }()     // keeps the extension visible
     let fSub: NSTextField = {
@@ -338,7 +368,7 @@ final class Content: Flip {
             .alert: [alertIcon, alertL],
             .airpods: [bAir, bRing, aTitle, aState, aBattery],
             .hud: [hIcon, hBar, hValue],
-            .file: [fIcon, fName, fSub, fOpenB, fRevealB, fRemoveB],
+            .file: [fIcon, fName, fSub, fViewB, fOpenB, fRevealB, fRemoveB],
             .info: [iIcon, iTitle, iSub, iTrail, iBar],
             .note: [noteView],
             .drop: [dropZone, dropIcon, dropHint],
@@ -361,7 +391,7 @@ final class Content: Flip {
     var all: [NSView] {
         [art, titleL, artistL, bodyEq, progress, elapsedL, remainL,
          prevB, playB, nextB, pauseB, cancelB, tLabel, tTime, alertL, bTitle, bPct, bGlyph, bAir, bRing, aTitle, aState, aBattery, hIcon, hBar]
-            + [fIcon, fName, fSub, fOpenB, fRevealB, fRemoveB, lyricsPane, lyricsB, dropZone, dropIcon, dropHint]
+            + [fIcon, fName, fSub, fViewB, fOpenB, fRevealB, fRemoveB, lyricsPane, lyricsB, dropZone, dropIcon, dropHint]
             + [iIcon, iTitle, iSub, iTrail, iBar, noteView, alertIcon, hValue]
     }
 
@@ -533,12 +563,14 @@ final class Content: Flip {
         let two = fSub.attributedStringValue.size().width + 4 > fw        // a long note ("can't reach the file") takes two lines
         fName.frame = NSRect(x: fx, y: top + (two ? 4 : 11), width: fw, height: 20)
         fSub.frame = NSRect(x: fx, y: top + (two ? 25 : 33), width: fw, height: two ? 32 : 16)
-        // along the bottom: open (the main action), show in Finder, let go
+        // along the bottom: the main action (open; view for pasted text), the second (show in Finder; open), let go
         let by = top + tile + 10, gap: CGFloat = 8
-        fOpenB.frame = NSRect(x: pad, y: by, width: 72, height: 30)
+        let (first, second) = fileIsPasted ? (fViewB, fOpenB) : (fOpenB, fRevealB)
+        first.frame = NSRect(x: pad, y: by, width: 72, height: 30)
         fRemoveB.frame = NSRect(x: w - pad - 60, y: by, width: 60, height: 30)
-        let rx = fOpenB.frame.maxX + gap
-        fRevealB.frame = NSRect(x: rx, y: by, width: max(0, fRemoveB.frame.minX - gap - rx), height: 30)
+        let rx = first.frame.maxX + gap
+        second.frame = NSRect(x: rx, y: by, width: max(0, fRemoveB.frame.minX - gap - rx), height: 30)
+        if !fileIsPasted { fViewB.frame = first.frame }          // (not shown; keeps its place for when it fades in)
     }
 
     private func arrangeInfo(_ size: CGSize) {
@@ -592,7 +624,8 @@ final class Content: Flip {
             (aBattery, expanded && b == .banner && bannerIsAir),
             (hIcon, expanded && b == .hud), (hBar, expanded && b == .hud), (hValue, expanded && b == .hud),
             (fIcon, expanded && b == .file), (fName, expanded && b == .file), (fSub, expanded && b == .file),
-            (fOpenB, expanded && b == .file), (fRevealB, expanded && b == .file), (fRemoveB, expanded && b == .file),
+            (fViewB, expanded && b == .file && fileIsPasted), (fOpenB, expanded && b == .file),
+            (fRevealB, expanded && b == .file && !fileIsPasted), (fRemoveB, expanded && b == .file),
             (dropZone, expanded && b == .drop), (dropIcon, expanded && b == .drop), (dropHint, expanded && b == .drop),
             (iIcon, expanded && b == .info), (iTitle, expanded && b == .info), (iSub, expanded && b == .info),
             (iTrail, expanded && b == .info), (iBar, expanded && b == .info && infoShowsBar),
@@ -604,7 +637,7 @@ final class Content: Flip {
         let reduce = Motion.reduce
         var arriving = Set<ObjectIdentifier>(), leaving: [NSView] = []
         for (v, on) in want {
-            let dimmed = (v === fOpenB || v === fRevealB) && (v as? NSControl)?.isEnabled == false
+            let dimmed = (v === fViewB || v === fOpenB || v === fRevealB) && (v as? NSControl)?.isEnabled == false
             let a: CGFloat = on ? (dimmed ? Self.dimmedAlpha : 1) : 0
             let key = ObjectIdentifier(v)
             let previous = lastAlpha[key]

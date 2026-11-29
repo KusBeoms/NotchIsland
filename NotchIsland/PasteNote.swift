@@ -1,9 +1,9 @@
 import AppKit
 import Carbon
 
-// MARK: - Pasted note: hold the empty notch, press Command-V, and the text stays under the notch until it is clicked.
+// MARK: - Pasting: hold the notch, press Command-V, and the text becomes a file in the pocket (see App+Note.swift).
 
-/// Command-V taken from the system only while `enabled` (the empty notch is being held), so ordinary pasting is untouched.
+/// Command-V taken from the system only while `enabled` (the notch is being held), so ordinary pasting is untouched.
 /// Needs no Accessibility permission.
 final class PasteKey {
     var onPaste: (() -> Void)?                // nil (tests): nothing is ever registered

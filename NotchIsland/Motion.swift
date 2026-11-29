@@ -15,9 +15,10 @@ struct SpringSpec: Equatable {
     static let open = SpringSpec(response: 0.42, damping: 0.78)       // a card unfolding: a hint of bounce
     static let compact = SpringSpec(response: 0.40, damping: 0.86)    // back to the wings
     static let close = SpringSpec(response: 0.42, damping: 1)         // folding into the notch: no bounce (it would bite into it)
-    static let peek = SpringSpec(response: 0.30, damping: 0.80)
+    static let peek = SpringSpec(response: 0.24, damping: 0.66)       // under the pointer: quick, with a little life
+    static let unpeek = SpringSpec(response: 0.28, damping: 0.96)     // the pointer left
     static let press = SpringSpec(response: 0.24, damping: 0.86)
-    static let swell = SpringSpec(response: 0.30, damping: 0.72)      // under the pointer on the notch
+    static let swell = SpringSpec(response: 0.24, damping: 0.70)      // under the pointer on the notch
     static let unswell = SpringSpec(response: 0.32, damping: 0.90)
     static let lockSnap = SpringSpec(response: 0.28, damping: 0.50)   // pinned: snaps back like a sticker pressed on
     // what is inside it

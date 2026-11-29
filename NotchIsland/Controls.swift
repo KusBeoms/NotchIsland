@@ -752,11 +752,12 @@ func styleTextButton(_ b: NSButton, primary: Bool) {
     b.layer?.backgroundColor = NSColor(white: 1, alpha: primary ? 0.92 : 0.16).cgColor
 }
 
-/// Where a dragged file lands: dashes in the pin outline's rhythm round a faint patch, flowing left to right (over the
-/// top and under the bottom alike) while it is on offer.
+/// Where a dragged file lands: dashes in the pin outline's rhythm round a faint patch, marching clockwise all the way
+/// round while it is on offer.
 final class DropZoneView: NSView {
     private static let radius: CGFloat = 14
     private let line = CAShapeLayer()
+    private var period = PinOutline.period        // one dash and gap, stretched so a whole number of them goes round
     init(color: NSColor) {
         super.init(frame: .zero)
         wantsLayer = true
@@ -777,17 +778,25 @@ final class DropZoneView: NSView {
         super.layout()
         let r = bounds.insetBy(dx: 1, dy: 1)
         guard r.width > 0, r.height > 0 else { return }
-        let rad = min(Self.radius - 1, r.height / 2)
+        let rad = min(Self.radius - 1, r.height / 2, r.width / 2)
+        // one closed loop, clockwise on screen (y up): along the top, down the right, back along the bottom, up the left
+        let corners = [CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.minX, y: r.maxY)]
         let path = CGMutablePath()
-        for edge in [r.maxY, r.minY] {          // over the top, then under the bottom: both from the left middle to the right middle
-            path.move(to: CGPoint(x: r.minX, y: r.midY))
-            path.addArc(tangent1End: CGPoint(x: r.minX, y: edge), tangent2End: CGPoint(x: r.maxX, y: edge), radius: rad)
-            path.addArc(tangent1End: CGPoint(x: r.maxX, y: edge), tangent2End: CGPoint(x: r.maxX, y: r.midY), radius: rad)
-            path.addLine(to: CGPoint(x: r.maxX, y: r.midY))
-        }
+        path.move(to: CGPoint(x: r.minX + rad, y: r.maxY))
+        for i in 0..<4 { path.addArc(tangent1End: corners[i], tangent2End: corners[(i + 1) % 4], radius: rad) }
+        path.closeSubpath()
+        // a whole number of dashes round the loop, so there is no seam where it meets itself
+        let length = 2 * (r.width - 2 * rad) + 2 * (r.height - 2 * rad) + 2 * .pi * rad
+        let step = length / max(1, (length / PinOutline.period).rounded())
+        let dash = step * CGFloat(PinOutline.pattern(closed: 0)[0].doubleValue) / PinOutline.period
         CATransaction.begin(); CATransaction.setDisableActions(true)
         line.frame = bounds; line.path = path
+        line.lineDashPattern = [NSNumber(value: Double(dash)), NSNumber(value: Double(step - dash))]
         CATransaction.commit()
+        if step != period {
+            period = step
+            if isFlowing { line.removeAnimation(forKey: "flow"); setFlowing(true) }
+        }
     }
     var isFlowing: Bool { line.animation(forKey: "flow") != nil }
     /// The dashes march only while the zone is shown (stopping leaves them where they are; never under Reduce Motion).
@@ -795,8 +804,8 @@ final class DropZoneView: NSView {
         if on && !Motion.reduce {
             guard !isFlowing else { return }
             let a = CABasicAnimation(keyPath: "lineDashPhase")      // a falling phase moves the dashes towards the path's end
-            a.fromValue = line.lineDashPhase; a.toValue = line.lineDashPhase - PinOutline.period
-            a.duration = PinOutline.flowPeriod; a.repeatCount = .infinity
+            a.fromValue = line.lineDashPhase; a.toValue = line.lineDashPhase - period
+            a.duration = PinOutline.flowPeriod * Double(period / PinOutline.period); a.repeatCount = .infinity      // 35pt a second
             a.isRemovedOnCompletion = false
             a.preferredFrameRateRange = ambientFrameRate
             line.add(a, forKey: "flow")

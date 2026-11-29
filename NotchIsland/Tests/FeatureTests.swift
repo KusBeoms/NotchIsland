@@ -429,30 +429,70 @@ assert(!sensorOffApp.sensorWasOn && sensorOffApp.lux == -1 && !sensorOffApp.dark
 Settings.sensorGestureMap = [:]
 print("Mirroring checks passed")
 
-// Holding the empty notch keeps it popped out; Command-V then pins the text until a click.
+// Holding the empty notch keeps it popped out; Command-V then saves the text as a file in the pocket. Its card's "view"
+// shows the text large until a click.
 let noteApp = makeTestApp()
 noteApp.pasteNote("ignored")
-assert(noteApp.note == nil)                          // only while held
+assert(noteApp.files.isEmpty)                        // only while held
 noteApp.pressBegan()
 noteApp.popUntil = .distantPast
 noteApp.pressMoved()
 assert(noteApp.idleHold == .pointer && noteApp.desiredShape() == .pressed)
 noteApp.pressEnded(inside: true)
-assert(noteApp.idleHold == nil && noteApp.desiredShape() == .collapsed)
+assert(noteApp.idleHold == nil && !noteApp.islandHeld && noteApp.desiredShape() == .collapsed)
 noteApp.pressBegan()
 noteApp.pasteNote("\n  \n")
-assert(noteApp.note == nil && noteApp.idleHold != nil)
+assert(noteApp.files.isEmpty && noteApp.idleHold != nil)
 noteApp.pasteNote("hello\nworld\n")
 noteApp.pressEnded(inside: true)
+assert(noteApp.files.count == 1 && noteApp.note == nil && noteApp.idleHold == nil && noteApp.desiredShape() == .activity)
+let pastedFile = noteApp.files[0]
+assert(noteApp.isPasted(pastedFile) && pastedFile.pathExtension == "txt")
+assert((try? String(contentsOf: pastedFile, encoding: .utf8)) == "hello\nworld\n")
+// held again, now that something is there: a second paste adds another, and the release does not open the island
+noteApp.pressBegan()
+noteApp.pasteNote("둘째 글\n더 긴 내용")
+noteApp.pressEnded(inside: true)
+assert(noteApp.files.count == 2 && noteApp.files[1] != pastedFile && !noteApp.pinned && !noteApp.islandHeld)
+// its card: the first line under the name; "view" takes the place of "show in Finder"
+noteApp.selected = .file(pastedFile); noteApp.pinned = true; noteApp.refreshUI(); noteApp.applyShape(); noteApp.refreshUI()
+assert(noteApp.body == .file && noteApp.c.fileIsPasted && noteApp.c.fSub.stringValue == "hello")
+assert(noteApp.c.fViewB.alphaValue == 1 && noteApp.c.fOpenB.alphaValue == 1 && noteApp.c.fRevealB.alphaValue == 0)
+noteApp.c.cards[.file]!.needsLayout = true; noteApp.c.cards[.file]!.layoutSubtreeIfNeeded()
+assert(noteApp.c.fViewB.frame.maxX < noteApp.c.fOpenB.frame.minX && noteApp.c.fOpenB.frame.maxX < noteApp.c.fRemoveB.frame.minX)
+assert(noteApp.keyboardControls == [noteApp.c.fViewB, noteApp.c.fOpenB, noteApp.c.fRemoveB])
+noteApp.viewFileTapped()
 assert(noteApp.note == "hello\nworld" && noteApp.body == .note && noteApp.desiredShape() == .expanded)
 assert(noteApp.dismissIsland() && noteApp.note != nil)       // outside click / Esc leave it
+noteApp.pinned = true
 noteApp.pressBegan()
 noteApp.pressEnded(inside: true)
-assert(noteApp.note == nil && noteApp.desiredShape() == .collapsed)
+noteApp.refreshUI()
+assert(noteApp.note == nil && noteApp.body == .file)         // a click on the text goes back to the card
+// a very long text is cut in the view, not in the file
+assert(noteApp.viewerText(String(repeating: "가", count: NoteView.limit + 5)).count == NoteView.limit + 1)
+// removing a pasted file discards our copy of it
+noteApp.removeFileTapped()
+assert(noteApp.files.count == 1 && !FileManager.default.fileExists(atPath: pastedFile.path))
+// an ordinary file keeps "open" and "show in Finder"
+let plain = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ni-plain-\(getpid()).txt")
+try! "x".write(to: plain, atomically: true, encoding: .utf8)
+noteApp.fileAdd([plain]); noteApp.selected = .file(plain); noteApp.pinned = true; noteApp.refreshUI(); noteApp.applyShape(); noteApp.refreshUI()
+assert(!noteApp.c.fileIsPasted && noteApp.c.fViewB.alphaValue == 0 && noteApp.c.fRevealB.alphaValue == 1)
+noteApp.viewFileTapped()
+assert(noteApp.note == nil)
+try? FileManager.default.removeItem(at: plain)
+try? FileManager.default.removeItem(at: noteApp.pasteDirectory)
+noteApp.files = []; noteApp.pinned = false; noteApp.syncActivities(); noteApp.refreshUI(); noteApp.applyShape()
+assert(noteApp.shape == .collapsed)
 noteApp.sensorTouchBegan()
 assert(noteApp.idleHold != nil)
 noteApp.sensorTouchEnded()
 assert(noteApp.idleHold == nil)
+// a file dragged out leaves the pocket, unless Command was held (or the drop was refused)
+assert(FileDragView.leavesPocket(.copy, modifiers: []) && FileDragView.leavesPocket(.generic, modifiers: [.option]))
+assert(!FileDragView.leavesPocket(.copy, modifiers: [.command]) && !FileDragView.leavesPocket(.copy, modifiers: [.command, .option]))
+assert(!FileDragView.leavesPocket([], modifiers: []))
 print("Pasted note checks passed")
 
 // Springs are solved exactly: the motion does not depend on the frame rate, closing never overshoots, opening bounces a little.

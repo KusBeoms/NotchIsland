@@ -45,11 +45,16 @@ extension App {
         refreshUI(); applyShape()
     }
     @objc func revealFileTapped() { if case .file(let u)? = cardKind { NSWorkspace.shared.activateFileViewerSelecting([u]) } }
-    @objc func removeFileTapped() { if case .file(let u)? = cardKind { fileRemove(u); pinned = false } }
+    @objc func removeFileTapped() {
+        guard case .file(let u)? = cardKind else { return }
+        fileRemove(u); pinned = false
+        if isPasted(u) { discardFile(u) }      // our own copy of pasted text goes to the Trash (it can be taken back from there)
+    }
 
     func fileSubtitle(_ u: URL) -> String {
         guard FileManager.default.fileExists(atPath: u.path) else { return "연결을 확인하세요 · 파일에 접근할 수 없음" }
         if let c = fileInfo[u] { return c }
+        if isPasted(u) { let preview = pastedPreview(u); fileInfo[u] = preview; return preview }     // what it says, not where it is
         let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 }.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
         let info = [u.deletingLastPathComponent().lastPathComponent, size].compactMap { $0 }.joined(separator: " · ")
         fileInfo[u] = info
@@ -72,6 +77,7 @@ extension App {
         pressing = false; pressedWhileExpanded = false; lyricsHoldFired = false
         popUntil = .distantPast
         idleHold = nil
+        islandHeld = false
         sensorRecognizer.cancel()
     }
 
