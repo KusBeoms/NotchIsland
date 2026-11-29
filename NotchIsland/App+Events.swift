@@ -37,7 +37,7 @@ extension App {
             // The screen under the island changed: whatever the pointer or a drag was doing there is void, and the lock outline
             // (drawn for the old geometry) is rebuilt for the new one.
             s.cancelPress(); s.dragActive = false; s.dragEntered = false; s.dragNear = false
-            s.lockBorderGeometry = nil
+            s.pinOutline?.invalidate()
             s.followScreen()
             s.applyMirroring()
             s.updateLockBorder()

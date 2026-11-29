@@ -52,10 +52,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // inputs
     var pinned = false
     var lockIsland = NSRect.zero
-    var expandedSwell: CGFloat = 0       // the open island swells a little when the pointer is on it (more while pressed), and snaps back when it pins
+    var expandedSwell: CGFloat = 0       // the open island swells when the pointer is on its notch, more while held (see pinSwell)
     var swellSuppressed = false          // after pinning: stay small until the pointer has left
-    var lockBorder: NSPanel?; var lockBorderLayer: CAShapeLayer?; var lockBorderTarget: CGFloat = 0
-    var lockBorderGeometry: LockBorderGeometry?
+    var pinClosing = false               // just tapped to pin: the swell holds until the line has closed (착)
+    var pinTaps = 0                      // pin / unpin taps so far (a late safety net only acts for the latest one)
+    var pinOutline: PinOutline?          // dashes offering to pin; a solid line once pinned (see PinOutline.swift)
+    var notchPress = false               // this press began on the notch of the open island
+    var notchPointerProbe: (() -> Bool)?         // tests and harnesses say where the pointer is instead of moving it
+    var lockBorder: NSPanel? { pinOutline?.window }
     var playTapGeneration = 0           // bumped by every play / pause tap: delayed confirmations of an older tap are ignored
     var locked = false                 // pinned by tapping the expanded island: ignores outside clicks / Esc / sensor until tapped again
     var hoverUntil = Date.distantPast
@@ -71,7 +75,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var islandSuppressed: Bool { mirrorHidden || screenLocked }
     var mirrorHidden = false           // the built-in display is mirrored: the island's windows are off screen (see Mirroring.swift)
     var mirrorInfo: () -> [DisplayMirrorInfo]? = MirrorPolicy.current        // tests replace it
-    var lockShown: Bool { locked && !missionControl && !mirrorHidden }
     var lux = -1.0
     var media: Media? {
         didSet {

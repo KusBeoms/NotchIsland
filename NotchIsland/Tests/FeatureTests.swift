@@ -485,3 +485,66 @@ tileApp.refreshSlots()
 assert((tileItem.icon as? FilePreviewView)?.kind == .sheet && (tileItem.detail as? NSTextField)?.stringValue == "XLSX")
 tileApp.fileRemove(tileApp.files[0])
 print("File tile checks passed")
+
+// Pinning: the pointer on the notch of a pinned open island offers it (dashes, a slight swell), a press stretches the dashes
+// and swells it more, the release pins (a solid line; the swell holds until it closes, then lets go). Pressing again loosens,
+// releasing unpins and offers again; leaving, a HUD or hiding draws nothing.
+let pinApp = makeTestApp()
+var onNotch = false
+pinApp.notchPointerProbe = { onNotch }
+pinApp.timer.startStopwatch(); pinApp.syncActivities()
+pinApp.selected = .timer; pinApp.pinned = true; pinApp.applyShape()
+assert(pinApp.shape == .expanded && pinApp.pinOutlineState == .hidden && pinApp.expandedSwell == 0)
+onNotch = true
+pinApp.applyShape()
+assert(pinApp.pinOutlineState == .offer && pinApp.expandedSwell == App.swellOffered)
+pinApp.pressBegan(); pinApp.applyShape()
+assert(pinApp.pinOutlineState == .pressing && !pinApp.locked && pinApp.expandedSwell == App.swellPressed)
+pinApp.pressEnded(inside: true); pinApp.applyShape()
+assert(pinApp.locked && pinApp.pinOutlineState == .locked && pinApp.pinOutline?.state == .locked)
+if !Motion.reduce {
+    assert(pinApp.pinClosing && pinApp.expandedSwell == App.swellClosing)       // taut while the line closes
+    pinApp.pinSnapped()                                                          // 착
+}
+assert(!pinApp.pinClosing && pinApp.swellSuppressed && pinApp.expandedSwell == 0)
+assert(!pinApp.dismissIsland())
+onNotch = false; pinApp.applyShape()
+assert(pinApp.pinOutlineState == .locked && !pinApp.swellSuppressed)             // the line stays while pinned
+onNotch = true; pinApp.applyShape()
+assert(pinApp.expandedSwell == App.swellOffered)                                 // it swells again: letting go is on offer
+pinApp.pressBegan()
+assert(pinApp.pinOutlineState == .loosening && pinApp.locked)
+pinApp.pressEnded(inside: true); pinApp.applyShape()
+assert(!pinApp.locked && !pinApp.pinClosing && pinApp.pinOutlineState == .offer && pinApp.pinOutline?.state == .offer)
+assert(pinApp.expandedSwell == App.swellOffered)
+pinApp.pressBegan(); pinApp.pressEnded(inside: false)                            // released elsewhere: nothing changes
+assert(!pinApp.locked && pinApp.pinned && pinApp.pinOutlineState == .offer)
+pinApp.pressBegan(); onNotch = false
+assert(pinApp.pinOutlineState == .hidden)                                        // dragged off the notch: the offer goes
+pinApp.cancelPress(); onNotch = true
+assert(pinApp.pinOutlineState == .offer)                                         // a cancelled press leaves no stretch behind
+pinApp.showHUD(.volume, 0.5, seconds: 5); pinApp.applyShape()
+assert(pinApp.pinOutlineState == .hidden && pinApp.expandedSwell == 0)
+pinApp.hudUntil = .distantPast; pinApp.refreshUI(); pinApp.applyShape()
+assert(pinApp.pinOutlineState == .offer)
+pinApp.togglePin()
+pinApp.lockProbe = { true }; pinApp.applyLockState()                             // locked screen: gone at once
+assert(pinApp.pinOutlineState == .hidden && pinApp.pinOutline?.state == .hidden && pinApp.pinOutline?.window.isVisible == false)
+assert(!pinApp.pinClosing)
+pinApp.lockProbe = { false }; pinApp.applyLockState()
+assert(pinApp.locked && pinApp.pinOutline?.state == .locked)                     // and back, still pinned
+pinApp.missionControl = true; pinApp.refreshUI()
+assert(pinApp.pinOutline?.state == .hidden)
+pinApp.missionControl = false; pinApp.refreshUI(); pinApp.applyShape()
+assert(pinApp.pinOutline?.state == .locked)
+pinApp.togglePin(); assert(pinApp.dismissIsland()); onNotch = false; pinApp.applyShape()
+assert(pinApp.pinOutlineState == .hidden && pinApp.pinOutline?.state == .hidden && pinApp.expandedSwell == 0)
+// the outline is one line, left screen edge to right screen edge round the island, and the dash pattern keeps its period
+let around = PinOutline.outline(island: CGRect(x: 100, y: 300, width: 200, height: 100), width: 500, height: 400, earL: true, earR: true)
+assert(around.currentPoint == CGPoint(x: 500, y: 400) && around.boundingBoxOfPath.minX == 0 && around.boundingBoxOfPath.minY == 300)
+for closed in [CGFloat(0), 0.45, 1] {
+    let pattern = PinOutline.pattern(closed: closed)
+    assert(abs(pattern[0].doubleValue + pattern[1].doubleValue - 14) < 0.0001)
+}
+assert(PinOutline.pattern(closed: 1)[1].doubleValue == 0)                        // closed: one line
+print("Pin outline checks passed")

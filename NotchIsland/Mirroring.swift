@@ -60,13 +60,13 @@ extension App {
             hudUntil = .distantPast
             hoverEnteredAt = nil; hoverLeftAt = nil
             panel.orderOut(nil)
-            lockBorder?.orderOut(nil); lockBorderGeometry = nil
+            pinOutline?.hideNow()
         } else {
             followScreen()                                   // the CG callback can come before the screen-change notice
             restampDeferredAlerts()                          // a waiting alert starts its wait now, not while nobody could see it
             panel.orderFrontRegardless(); makeSticky(panel)
         }
-        updateLockBorder()                                   // `lockShown` follows the suppression
+        updateLockBorder()                                   // the pin outline follows the suppression
         refreshUI(); applyShape()
     }
 

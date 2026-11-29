@@ -34,10 +34,13 @@ extension App {
     /// Finger down: react at once (swell; the trackpad's own click is the only haptic). With something running, a quick tap opens it on release,
     /// and holding opens it after 0.25s without waiting for the release. With nothing running it pops out and back.
     func pressBegan() {
+        notchPress = false
         defer { wake() }                             // react in this frame, not at the loop's next tick
         if note != nil { dismissNote(); return }     // a click on the note removes it at once
         pressKind = kindAtMouse()
         pressedWhileExpanded = (shape == .expanded)
+        notchPress = pressedWhileExpanded && overRealNotch
+        if notchPress { updateLockBorder() }         // the dashes start to stretch under the finger
         lyricsHoldFired = false
         if pressedWhileExpanded {                    // already open: the release (a tap) closes it ...
             if cardKind == .media && supportsLyrics && body == .media && !overRealNotch {    // ... but holding a music card toggles the lyrics
@@ -79,7 +82,8 @@ extension App {
     func pressMoved() { if idleHold == nil { cancelPress() } }     // an empty notch has nothing to drag: the hold survives a wobble
 
     func pressEnded(inside: Bool) {
-        defer { wake() }
+        notchPress = false
+        defer { wake(); if pinned || locked || pinOutline != nil { updateLockBorder() } }
         longPressTimer?.invalidate(); longPressTimer = nil
         let wasPressing = pressing
         pressing = false
@@ -92,10 +96,11 @@ extension App {
         lyricsHoldFired = false
         if pressedWhileExpanded && inside && !heldForLyrics && !view.pressOnLyrics {   // a tap on the lyrics themselves does nothing
             if let kind = pressKind, kind != cardKind {
+                pressedWhileExpanded = false            // (else the swell would stay as if still held)
                 selected = kind; pinned = true; refreshUI(); return
             }
             if hudActive { hudUntil = .distantPast }
-            else if overRealNotch && pinned { locked.toggle(); swellSuppressed = locked; haptic(.levelChange) }   // tap the real notch again: lock / unlock (only a pinned island can lock)
+            else if overRealNotch && pinned { togglePin() }   // tap the real notch again: lock / unlock (only a pinned island can lock)
             else { dismissIsland() }
         }
         pressedWhileExpanded = false

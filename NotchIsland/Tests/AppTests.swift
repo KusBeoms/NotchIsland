@@ -13,6 +13,7 @@ func makeTestApp() -> App {
     app.simLux = 1000
     app.inputIdleSeconds = { 1000 }
     app.lockProbe = { false }; app.mirrorInfo = { nil }                  // no real session / display queries              // the real session's input must not decide what a test sees
+    app.notchPointerProbe = { false }                                    // nor the real pointer
     // Keep step() from querying real hardware or launching background helpers.
     let later = CFAbsoluteTimeGetCurrent() + 3600
     app.tAppearance = later; app.tFiles = later; app.tVolume = later

@@ -31,7 +31,8 @@ extension App {
 
     /// The pointer is on the real (hardware) notch.
     var overRealNotch: Bool {
-        NSRect(x: notchLeft, y: screen.frame.maxY - notchH, width: notchW, height: notchH + 4).contains(NSEvent.mouseLocation)
+        if let probe = notchPointerProbe { return probe() }
+        return NSRect(x: notchLeft, y: screen.frame.maxY - notchH, width: notchW, height: notchH + 4).contains(NSEvent.mouseLocation)
     }
 
     func spring(_ s: SpringSpec) { stiffness = s.stiffness; damping = s.friction }
@@ -54,17 +55,17 @@ extension App {
             }
         }
         let onNotch = overRealNotch
-        if !onNotch { swellSuppressed = false }
-        let wantSwell: CGFloat = (shape == .expanded && !swellSuppressed && !hudActive && onNotch)
-            ? (pressedWhileExpanded ? 0.07 : 0.04) : 0
+        if !onNotch && !pinClosing { swellSuppressed = false }
+        let wantSwell = pinSwell(onNotch: onNotch)
         if wantSwell != expandedSwell {
             if shape == .expanded {
-                if wantSwell > expandedSwell { spring(.swell) }          // swells under the pointer
-                else if locked { spring(.lockSnap) }                     // pinned: snaps back like a sticker pressed on
+                if wantSwell > expandedSwell { spring(pressedWhileExpanded || pinClosing ? .press : .swell) }  // swells under the pointer, tenses when held
+                else if locked { spring(.lockSnap) }                     // pinned: snaps back like a sticker pressed on (착)
                 else { spring(.unswell) }
             }
             expandedSwell = wantSwell
         }
+        if pinned || locked || pinOutline != nil { updateLockBorder() }          // the pointer may have reached or left the notch
         aimSprings()
     }
 
@@ -113,7 +114,7 @@ extension App {
         if done { l.isPaused = true; lastFrame = nil }
     }
 
-    /// Puts what the springs say on screen, all in one transaction: the island, its shadow, the lock outline and what rides
+    /// Puts what the springs say on screen, all in one transaction: the island, its shadow, the pin outline and what rides
     /// on the island's edges. Nothing here is rounded: layers move between pixels smoothly.
     func applyGeometry() {
         let p = mainP!
@@ -133,7 +134,7 @@ extension App {
             }
             updateCardScale(height: island.height)
         }
-        if lockIsland != island { lockIsland = island; if locked { updateLockBorder() } }
+        if lockIsland != island { lockIsland = island; if pinOutline?.window.isVisible == true { updateOutlineGeometry() } }
         CATransaction.commit()
     }
 
