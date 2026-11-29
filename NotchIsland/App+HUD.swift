@@ -13,6 +13,7 @@ extension App {
         hudKind = kind; hudValue = value; hudMuted = muted
         hudUntil = Date().addingTimeInterval(seconds)
         refreshUI()
+        wake()
     }
 
     /// Volume changed by something else (menu bar slider, headphones, another app): show it too.
@@ -71,15 +72,17 @@ extension App {
         brightTarget = t
         guard brightTimer == nil else { return }
         brightCur = SystemLevels.brightness() ?? t
+        var last = CACurrentMediaTime()
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] tm in
             guard let s = self, let target = s.brightTarget else { tm.invalidate(); self?.brightTimer = nil; return }
+            let now = CACurrentMediaTime(), dt = min(0.1, now - last); last = now
             let d = target - s.brightCur
             if abs(d) < 0.004 {
                 s.brightCur = target; SystemLevels.setBrightness(target)
                 s.brightTarget = nil; tm.invalidate(); s.brightTimer = nil
                 return
             }
-            s.brightCur += d * 0.22                                            // ease-out
+            s.brightCur += d * Float(1 - pow(0.78, dt * 60))                   // ease-out, by the clock: a late tick catches up
             SystemLevels.setBrightness(s.brightCur)
         }
         RunLoop.main.add(timer, forMode: .common); brightTimer = timer
@@ -127,6 +130,7 @@ extension App {
         bannerHideAt = Date().addingTimeInterval(autoHide ?? 4)
         pinned = true
         if feedback { haptic(.levelChange) }
+        wake()
     }
 
     func showAlert(_ text: String, seconds: TimeInterval = 3.5) {
@@ -136,5 +140,6 @@ extension App {
         alertUntil = Date().addingTimeInterval(seconds)
         pinned = true                                // alerts open it and it stays until an outside click
         haptic(.levelChange)
+        wake()
     }
 }

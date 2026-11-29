@@ -19,13 +19,13 @@ extension App {
         return .collapsed
     }
 
-    /// Mission Control shows up as a full-screen window the Dock owns at layer 20.
-    static func missionControlUp(on screen: NSScreen) -> Bool {
+    /// Mission Control shows up as a full-screen window the Dock owns at layer 20. (Safe to ask on any thread.)
+    static func missionControlUp(screen size: CGSize) -> Bool {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return false }
         return list.contains { w in
             guard (w[kCGWindowOwnerName as String] as? String) == "Dock", (w[kCGWindowLayer as String] as? Int) == 20,
                   let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return false }
-            return r.width >= screen.frame.width - 1 && r.height >= screen.frame.height - 1
+            return r.width >= size.width - 1 && r.height >= size.height - 1
         }
     }
 
@@ -33,6 +33,8 @@ extension App {
     var overRealNotch: Bool {
         NSRect(x: notchLeft, y: screen.frame.maxY - notchH, width: notchW, height: notchH + 4).contains(NSEvent.mouseLocation)
     }
+
+    func spring(_ s: SpringSpec) { stiffness = s.stiffness; damping = s.friction }
 
     func applyShape() {
         syncActivities()                             // the list must be current before deciding what is on screen
@@ -44,11 +46,11 @@ extension App {
             if target == .expanded { fileInfo.removeAll(); c.fileShown = nil }   // size / folder may have changed since it was last opened
             refreshUI()                                // wings/body change with the shape
             switch target {
-            case .pressed:  stiffness = 520; damping = 42
-            case .peek:     stiffness = 380; damping = 37
-            case .expanded: stiffness = 300; damping = 30
-            case .collapsed: stiffness = 120; damping = 22
-            default:        stiffness = 300; damping = 34
+            case .pressed:   spring(.press)
+            case .peek:      spring(.peek)
+            case .expanded:  spring(.open)
+            case .collapsed: spring(.close)
+            default:         spring(.compact)
             }
         }
         let onNotch = overRealNotch
@@ -57,67 +59,90 @@ extension App {
             ? (pressedWhileExpanded ? 0.07 : 0.04) : 0
         if wantSwell != expandedSwell {
             if shape == .expanded {
-                if wantSwell > expandedSwell { stiffness = 420; damping = 30 }        // swells under the pointer
-                else if locked { stiffness = 650; damping = 22 }                      // pinned: snaps back like a sticker pressed on
-                else { stiffness = 380; damping = 36 }
+                if wantSwell > expandedSwell { spring(.swell) }          // swells under the pointer
+                else if locked { spring(.lockSnap) }                     // pinned: snaps back like a sticker pressed on
+                else { spring(.unswell) }
             }
             expandedSwell = wantSwell
         }
+        aimSprings()
+    }
+
+    /// The band beside the notch the wings sit in: as tall as the compact island, as tall as the notch otherwise.
+    var bandTarget: CGFloat { shape == .expanded || shape == .collapsed ? notchH : compactH }
+
+    /// Points the springs at the current shape and wakes the animation when anything has to move.
+    func aimSprings() {
         var wake = false
+        func aim(_ s: inout SpringV, _ t: CGFloat) { if abs(t - s.tgt) > 0.01 { s.tgt = t; wake = true } }
         let r = frame(for: shape)
         // While you scroll, the invisible margin under the island keeps its old extent (the card itself shrinks to fit), so the
         // pointer stays inside the window even when the next card is lower. It is let go a second after the last scroll.
         if !scrollHolding { holdH = 0 }
         let holdExtra = scrollHolding ? max(0, holdH - r.height) : 0
-        if abs(dialMargin + holdExtra - mainP.m.tgt) > 0.01 { mainP.m.tgt = dialMargin + holdExtra; wake = true }
-        if abs(r.minX - mainP.x.tgt) > 0.01 || abs(r.width - mainP.w.tgt) > 0.01 || abs(r.height - mainP.h.tgt) > 0.01 {
-            mainP.x.tgt = r.minX; mainP.w.tgt = r.width; mainP.h.tgt = r.height
-            wake = true
-        }
+        aim(&mainP.m, dialMargin + holdExtra)
+        aim(&mainP.x, r.minX); aim(&mainP.w, r.width); aim(&mainP.h, r.height)
+        aim(&mainP.band, bandTarget)
+        updateEdgeWidths(r)
         if wake { atRest = false; link?.isPaused = false }
     }
 
+    /// For what rides on the island's edges: beside an open card it stays put while the island swells, and a row that is
+    /// fading out keeps its width.
+    func updateEdgeWidths(_ r: NSRect) {
+        let inner = r.width - 2 * earRadius(r.height)
+        if shape == .expanded {
+            let s = expandedSize()
+            c.restingWidth = s.w - 2 * earRadius(s.h); c.targetWidth = inner
+        } else { c.restingWidth = nil; c.targetWidth = nil }
+        if lastPlan?.row.isEmpty == false { c.rowWidth = inner - 16 }
+    }
+
     @objc func animTick(_ l: CADisplayLink) {
-        let dt = min(max(l.targetTimestamp - l.timestamp, 1.0 / 240), 1.0 / 30)
-        let steps = Int((dt * 240).rounded(.up)); let h = dt / CGFloat(steps)
-        var allSettled = true
-        for p in [mainP!] where p.active || p.visible {
-            let isMain = p === mainP
-            let k: CGFloat = isMain ? stiffness : 300, cd: CGFloat = isMain ? damping : 28
-            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { p.snap() }
-            for _ in 0..<steps {
-                p.x.step(h, k, cd)
-                p.w.step(h, k, cd)
-                p.h.step(h, k, cd); p.ty.step(h, k, cd); p.m.step(h, k, cd)
+        let dt = frameDelta(l, &lastFrame)
+        let p = mainP!
+        if Motion.reduce { p.snap() } else { p.step(dt, stiffness, damping) }
+        // Momentum from an interrupted move must never uncover the hardware notch.
+        if p.x.cur > notchLeft { p.x.cur = notchLeft; if p.x.vel > 0 { p.x.vel = 0 } }
+        if p.x.cur + p.w.cur < notchRight { p.w.cur = notchRight - p.x.cur; if p.w.vel < 0 { p.w.vel = 0 } }
+        if p.h.cur < notchH { p.h.cur = notchH; if p.h.vel < 0 { p.h.vel = 0 } }
+        let done = p.settled
+        if done { p.snap() }
+        applyGeometry()
+        atRest = done
+        if done { l.isPaused = true; lastFrame = nil }
+    }
+
+    /// Puts what the springs say on screen, all in one transaction: the island, its shadow, the lock outline and what rides
+    /// on the island's edges. Nothing here is rounded: layers move between pixels smoothly.
+    func applyGeometry() {
+        let p = mainP!
+        let island = NSRect(x: p.x.cur, y: screen.frame.maxY - p.ty.cur - p.h.cur, width: max(p.w.cur, 1), height: max(p.h.cur, 1))
+        let margin = max(p.m.cur, 0)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        c.bandH = p.band.cur
+        if view.superview is CanvasView {
+            let local = island.offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY)
+            view.bottomInset = margin
+            view.frame = NSRect(x: local.minX, y: local.minY - margin, width: local.width, height: local.height + margin)
+            view.layoutSubtreeIfNeeded()
+            if let shadow = p.shadow {
+                shadow.frame = local.insetBy(dx: -ShadowView.pad, dy: -ShadowView.pad)
+                shadow.needsLayout = true
+                shadow.layoutSubtreeIfNeeded()
             }
-            if isMain {
-                // Momentum from an interrupted move must never uncover the hardware notch.
-                if p.x.cur > notchLeft { p.x.cur = notchLeft; if p.x.vel > 0 { p.x.vel = 0 } }
-                if p.x.cur + p.w.cur < notchRight { p.w.cur = notchRight - p.x.cur; if p.w.vel < 0 { p.w.vel = 0 } }
-                if p.h.cur < notchH { p.h.cur = notchH; if p.h.vel < 0 { p.h.vel = 0 } }
-            }
-            if p.settled { p.snap() } else { allSettled = false }
-            if !p.active && p.settled && p.w.cur < 1.5 {          // shrunk away: take the window off screen
-                p.panel.orderOut(nil); p.shadow?.orderOut(nil); p.visible = false; p.w.jump(0)
-                continue
-            }
-            if !isMain { p.panel.alphaValue = p.fullW > 0 ? min(1, max(0, p.w.cur / p.fullW)) : 0 }
-            let margin = max(p.m.cur, 0)
-            let f = NSRect(x: p.x.cur.rounded(), y: screen.frame.maxY - p.ty.cur - p.h.cur, width: max(p.w.cur, 1), height: max(p.h.cur, 1))   // the island
-            if isMain {
-                let baseWidth = expandedSize().w
-                let k = baseWidth > 0 ? max(1, min(1.12, p.w.cur / baseWidth)) : 1
-                view.refHeight = shape == .expanded ? p.h.cur / k : 0
-                view.swellInset = shape == .expanded ? max(-12, min(12, (screen.frame.midX - baseWidth / 2) - f.minX)) : 0     // pin the content to its resting spot (absolute), whatever the island does round it
-            }
-            if isMain { view.bottomInset = margin; if lockIsland != f { lockIsland = f; if locked { updateLockBorder() } } }
-            p.panel.setFrame(NSRect(x: f.minX, y: f.minY - margin, width: f.width, height: f.height + margin), display: true)
-            if let sh = p.shadow {
-                sh.setFrame(f.insetBy(dx: -ShadowView.pad, dy: -ShadowView.pad), display: true)
-                sh.alphaValue = p.panel.alphaValue
-            }
+            updateCardScale(height: island.height)
         }
-        atRest = mainP.settled
-        if allSettled { l.isPaused = true }
+        if lockIsland != island { lockIsland = island; if locked { updateLockBorder() } }
+        CATransaction.commit()
+    }
+
+    /// The open card grows out of the notch with the island, and shrinks back into it as the island closes. (Cards that are
+    /// fading out keep the scale they had.)
+    func updateCardScale(height: CGFloat) {
+        guard let kind = c.activeCard, let card = c.cards[kind] else { return }
+        let full = card.frame.height
+        let progress = full > notchH ? min(1, max(0, (height - notchH) / (full - notchH))) : 1
+        card.setScale(Motion.reduce ? 1 : 0.9 + 0.1 * progress)
     }
 }

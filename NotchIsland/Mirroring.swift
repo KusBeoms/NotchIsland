@@ -20,11 +20,13 @@ extension App {
         view.content.notchH = notchH
         link?.invalidate()
         link = ns.displayLink(target: self, selector: #selector(App.animTick(_:)))
+        link?.preferredFrameRateRange = Motion.frameRate
         link?.add(to: .main, forMode: .common)
+        lastFrame = nil
+        if view.superview is CanvasView { panel.setFrame(canvasFrame(), display: false) }
+        jumpSprings()
+        applyGeometry()
         link?.isPaused = false
-        let r = frame(for: shape)
-        mainP.x.jump(r.minX); mainP.w.jump(r.width); mainP.h.jump(r.height)
-        mainP.x.tgt = r.minX; mainP.w.tgt = r.width; mainP.h.tgt = r.height
         atRest = false
     }
 
@@ -57,13 +59,12 @@ extension App {
             releaseKeyboardFocus()
             hudUntil = .distantPast
             hoverEnteredAt = nil; hoverLeftAt = nil
-            panel.orderOut(nil); mainP.shadow?.orderOut(nil)
+            panel.orderOut(nil)
             lockBorder?.orderOut(nil); lockBorderGeometry = nil
         } else {
             followScreen()                                   // the CG callback can come before the screen-change notice
             restampDeferredAlerts()                          // a waiting alert starts its wait now, not while nobody could see it
             panel.orderFrontRegardless(); makeSticky(panel)
-            if let shadow = mainP.shadow { shadow.orderFrontRegardless(); makeSticky(shadow) }
         }
         updateLockBorder()                                   // `lockShown` follows the suppression
         refreshUI(); applyShape()

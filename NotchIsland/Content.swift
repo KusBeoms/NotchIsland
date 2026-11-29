@@ -59,17 +59,9 @@ final class SlotItem {
     var pillWidth: CGFloat { 24 + 6 + detailSize.width }
 }
 
-/// One critically-damped-ish spring channel.
-struct SpringV {
-    var cur: CGFloat = 0, vel: CGFloat = 0, tgt: CGFloat = 0
-    mutating func step(_ h: CGFloat, _ k: CGFloat, _ c: CGFloat) { vel += (-k * (cur - tgt) - c * vel) * h; cur += vel * h }
-    var settled: Bool { abs(cur - tgt) < 0.1 && abs(vel) < 2 }
-    mutating func snap() { cur = tgt; vel = 0 }
-    mutating func jump(_ v: CGFloat) { cur = v; tgt = v; vel = 0 }
-}
-
-/// A soft shadow behind an island: a bigger, click-through window that draws the island's own shape with a blurred shadow.
+/// A soft shadow behind an island: a bigger view that draws the island's own shape with a blurred shadow.
 /// (The system window shadow draws a light hairline around the shape, which does not suit something that merges with the notch.)
+/// Its shadow pixels let clicks through to whatever is below.
 final class ShadowView: NSView {
     static let pad: CGFloat = 36                                  // room around the island for the blur
     var pathProvider: ((CGSize) -> CGPath)?
@@ -85,6 +77,7 @@ final class ShadowView: NSView {
         shape.shadowOffset = CGSize(width: 0, height: -5)       // falls a little downwards
     }
     required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func layout() {
         super.layout()
         let pad = ShadowView.pad
@@ -100,18 +93,23 @@ final class ShadowView: NSView {
     }
 }
 
-/// A window (the island itself, the detached icon, the pill under the notch) and the springs that move it.
+/// The window the island lives in, and the springs that move the island inside it. The window itself never moves while
+/// the island does: window frames snap to whole points (which judders) and every resize would lay everything out again.
 final class Piece {
     let panel: NSPanel
-    var shadow: NSPanel?
+    var shadow: ShadowView?
     var x = SpringV(), w = SpringV(), h = SpringV(), ty = SpringV()    // left edge, width, height, distance from the top of the screen
     var m = SpringV()                                                  // extra room under the island (for the dial)
+    var band = SpringV()                                               // height of the band beside the notch the wings sit in
     var fullW: CGFloat = 1
     var active = false      // wants to be on screen
     var visible = false     // is on screen (an inactive piece stays until it has shrunk away)
     init(panel: NSPanel) { self.panel = panel }
-    var settled: Bool { x.settled && w.settled && h.settled && ty.settled && m.settled }
-    func snap() { x.snap(); w.snap(); h.snap(); ty.snap(); m.snap() }
+    var settled: Bool { x.settled && w.settled && h.settled && ty.settled && m.settled && band.settled }
+    func snap() { x.snap(); w.snap(); h.snap(); ty.snap(); m.snap(); band.snap() }
+    func step(_ dt: CGFloat, _ k: CGFloat, _ c: CGFloat) {
+        x.step(dt, k, c); w.step(dt, k, c); h.step(dt, k, c); ty.step(dt, k, c); m.step(dt, k, c); band.step(dt, k, c)
+    }
 }
 
 /// A second activity row embedded in the notch body.
@@ -144,8 +142,9 @@ final class ActivityRowView: FileDragView {
         itemFrames = []
         for (it, wd) in zip(items, widths) {
             itemFrames.append(NSRect(x: x - 8, y: 0, width: wd + 16, height: bounds.height))
-            it.icon.frame = NSRect(x: x, y: (bounds.height - 24) / 2, width: 24, height: 24)
-            if withDetail {
+            // (a view that has moved to a wing meanwhile is not the row's to place any more)
+            if it.icon.superview === self { it.icon.frame = NSRect(x: x, y: (bounds.height - 24) / 2, width: 24, height: 24) }
+            if withDetail && it.detail.superview === self {
                 it.detail.frame = NSRect(x: x + 30, y: (bounds.height - it.detailSize.height) / 2,
                                          width: it.detailSize.width, height: it.detailSize.height)
             }
@@ -162,49 +161,80 @@ final class ActivityRowView: FileDragView {
     override func mouseUp(with event: NSEvent) { onRelease?(bounds.contains(convert(event.locationInWindow, from: nil))) }
 }
 
+/// One card of the open island (music, the timer, a file ...). It keeps that card's resting size and stays centred, so its
+/// content is laid out once and never reflows while the island's edges are moving around it.
+final class CardView: Flip {
+    var arrange: ((CGSize) -> Void)?
+    private(set) var scale: CGFloat = 1
+    override func layout() { super.layout(); arrange?(bounds.size) }
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        if changed { needsLayout = true }
+    }
+    /// The scale in the card's own coordinates: about the middle of its top edge, where it hangs from.
+    var scaleTransform: CGAffineTransform { CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: bounds.midX * (1 - scale), ty: 0) }
+    /// The card grows out of (and shrinks back into) the notch together with the island.
+    func setScale(_ s: CGFloat) {
+        guard abs(s - scale) > 0.0005 || (s == 1 && scale != 1) else { return }
+        scale = s
+        layer?.sublayerTransform = CATransform3DMakeAffineTransform(scaleTransform)
+    }
+}
+
 final class Content: Flip {
+    /// The cards of the open island. The one-line charging banner has none: its parts ride on the island's edges.
+    enum Card: CaseIterable { case media, timer, alert, airpods, hud, file, info, note, drop }
+    private(set) var cards: [Card: CardView] = [:]
+    private(set) var activeCard: Card?          // the open island's card (still that one while the island closes around it)
+
     let activityRow = ActivityRowView(frame: .zero)
-    var notchH: CGFloat = 32
-    var bandH: CGFloat = 32          // height of the top band the wings live in (taller while compact)
+    var notchH: CGFloat = 32 { didSet { if notchH != oldValue { cards.values.forEach { $0.needsLayout = true }; needsLayout = true } } }
+    var bandH: CGFloat = 32 { didSet { if bandH != oldValue { needsLayout = true } } }   // height of the band the wings live in (taller while compact)
     var body: Body = .none
     var ending = false               // everything is going away: fade slowly
     var leftView: NSView?            // slot views drawn beside the notch (managed by App)
     var rightView: NSView?
+    var departingLeft: [NSView] = [], departingRight: [NSView] = []    // fading out: they still ride on their edge meanwhile
     var rightSize = CGSize(width: 24, height: 24)
+    var leftSize = CGSize(width: 24, height: 24)
+    /// Inner widths of the island at rest (without the hover swell) and as targeted: what sits beside the notch stays put
+    /// while the island swells, and follows its edges the rest of the time. nil: simply the current width.
+    var restingWidth: CGFloat? { didSet { if restingWidth != oldValue { needsLayout = true } } }
+    var targetWidth: CGFloat? { didSet { if targetWidth != oldValue { needsLayout = true } } }
+    var rowWidth: CGFloat? { didSet { if rowWidth != oldValue { needsLayout = true } } }
     var bannerSymbol = ""
     var fileShown: URL?
     static let dimmedAlpha: CGFloat = 0.35                  // a disabled button that is otherwise shown (file gone: Reveal is off)
     /// Enables / disables "Reveal in Finder" and keeps its dimming in step with the fade logic below, which would otherwise
-    /// overwrite a dim set directly (the next visibility pass animates the alpha back to 1).
+    /// overwrite a dim set directly (the next visibility pass fades the alpha back to 1).
     func setRevealEnabled(_ enabled: Bool) {
         fRevealB.isEnabled = enabled
         let key = ObjectIdentifier(fRevealB)
-        if let shown = lastAlpha[key], shown > 0 { let a = enabled ? 1 : Self.dimmedAlpha; lastAlpha[key] = a; fRevealB.alphaValue = a }
+        if let shown = lastAlpha[key], shown > 0 { let a = enabled ? 1 : Self.dimmedAlpha; lastAlpha[key] = a; fRevealB.fade(to: a, duration: 0) }
     }
     private var lastVisibilityBody: Body?                 // the body the last `applyVisibility` showed
-    var leftSize = CGSize(width: 24, height: 24)
+    private var lastVisibilityLyrics = false
     private var lastAlpha: [ObjectIdentifier: CGFloat] = [:]
 
-    private var transitionKey = ""
+    private var cardKey = "", trackKey = ""
+    private var change: (card: Bool, direction: CGFloat)?       // set by `transition(to:)`, played by the next visibility pass
 
-    func transition(to key: String) {
-        guard transitionKey != key else { return }
-        let hadContent = !transitionKey.isEmpty
-        transitionKey = key
-        guard hadContent, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        for v in [art, titleL, artistL, fIcon, fName, fSub, tTime, tLabel] where v.alphaValue > 0.3 {
-            v.wantsLayer = true
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0.25; fade.toValue = 1; fade.duration = 0.22
-            v.layer?.add(fade, forKey: "activityChange")
-            let slide = CABasicAnimation(keyPath: "transform.translation.y")
-            slide.fromValue = 5; slide.toValue = 0; slide.duration = 0.24
-            slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            v.layer?.add(slide, forKey: "activitySlide")
-        }
+    /// The activity (or, on the music card, the song) that is shown changed: the next visibility pass moves the new content
+    /// in. `direction`: +1 in from the right, -1 from the left (switching along the dial), 0 from below.
+    func transition(to key: String, track: String = "", direction: CGFloat = 0) {
+        let had = !cardKey.isEmpty
+        let newCard = key != cardKey, newTrack = !newCard && track != trackKey
+        cardKey = key; trackKey = track
+        if had && (newCard || newTrack) { change = (newCard, newCard ? direction : 0) }
     }
 
-    var lyricsVisible = false { didSet { if lyricsVisible != oldValue { slideSideColumn = true; needsLayout = true } } }
+    var lyricsVisible = false {
+        didSet {
+            guard lyricsVisible != oldValue else { return }
+            slideSideColumn = true; cards[.media]?.needsLayout = true; needsLayout = true
+        }
+    }
     private var slideSideColumn = false      // the next layout moves the cover and the level bars instead of jumping
     var mediaCardWidth: CGFloat?
     let lyricsB = makeSymbolButton("quote.bubble", 14, .white)
@@ -274,8 +304,34 @@ final class Content: Flip {
         activityRow.withDetail = true
         activityRow.isHidden = true
         addSubview(activityRow)
-        fIcon.imageScaling = .scaleProportionallyUpOrDown
-        for v in all { addSubview(v); v.alphaValue = 0 }
+        for kind in Card.allCases {
+            let card = CardView(frame: .zero)
+            card.wantsLayer = true
+            cards[kind] = card; addSubview(card)
+        }
+        let contents: [Card: [NSView]] = [
+            .media: [art, titleL, artistL, bodyEq, progress, elapsedL, remainL, prevB, playB, nextB, lyricsPane, lyricsB],
+            .timer: [pauseB, cancelB, tLabel, tTime],
+            .alert: [alertL],
+            .airpods: [bAir, bRing, aTitle, aState, aBattery],
+            .hud: [hIcon, hBar],
+            .file: [fIcon, fName, fSub, fRevealB, fRemoveB],
+            .info: [iIcon, iTitle, iSub, iTrail, iBar],
+            .note: [noteView],
+            .drop: [dropIcon, dropHint],
+        ]
+        for (kind, views) in contents { for v in views { cards[kind]!.addSubview(v) } }
+        for v in [bTitle, bPct, bGlyph] { addSubview(v) }
+        for v in all { v.alphaValue = 0 }
+        cards[.media]!.arrange = { [unowned self] in arrangeMedia($0) }
+        cards[.timer]!.arrange = { [unowned self] in arrangeTimer($0) }
+        cards[.alert]!.arrange = { [unowned self] in arrangeAlert($0) }
+        cards[.airpods]!.arrange = { [unowned self] in arrangeAirPods($0) }
+        cards[.hud]!.arrange = { [unowned self] in arrangeHUD($0) }
+        cards[.file]!.arrange = { [unowned self] in arrangeFile($0) }
+        cards[.info]!.arrange = { [unowned self] in arrangeInfo($0) }
+        cards[.note]!.arrange = { [unowned self] in arrangeNote($0) }
+        cards[.drop]!.arrange = { [unowned self] in arrangeDrop($0) }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -286,28 +342,88 @@ final class Content: Flip {
             + [iIcon, iTitle, iSub, iTrail, iBar, noteView]
     }
 
-    /// Cover + title + artist: tapping it opens the app that is playing.
+    /// Cover + title + artist: tapping it opens the app that is playing. (In the media card's coordinates.)
     var sourceRect: NSRect { lyricsVisible ? art.frame : art.frame.union(titleL.frame).union(artistL.frame) }
+
+    // MARK: cards
+
+    func card(for b: Body) -> Card? {
+        switch b {
+        case .media: return .media
+        case .timer: return .timer
+        case .alert: return .alert
+        case .banner: return bannerIsAir ? .airpods : nil
+        case .hud: return .hud
+        case .file: return .file
+        case .info: return .info
+        case .note: return .note
+        case .drop: return .drop
+        case .none: return nil
+        }
+    }
+
+    /// The open island rests at `size` showing the current body: give that card its size.
+    func prepareCard(size: CGSize) {
+        guard let kind = card(for: body), let view = cards[kind] else { return }
+        activeCard = kind
+        if view.frame.size != size { view.setFrameSize(size); needsLayout = true }
+    }
+
+    // MARK: layout
+
+    /// The part of the content the things beside the notch are laid out in.
+    var span: (x: CGFloat, w: CGFloat) {
+        var w = bounds.width
+        if let resting = restingWidth, let target = targetWidth { w = w <= target ? min(w, resting) : w - (target - resting) }
+        return ((bounds.width - w) / 2, w)
+    }
 
     override func layout() {
         super.layout()
-        let w = body == .media ? min(bounds.width, mediaCardWidth ?? bounds.width) : bounds.width
-        let pad: CGFloat = 16, top = notchH + 2
-        // Lyrics replace the media card's content in place, at the card's own size.
-        // The cover and the level bars stay in a column on the left; the lyrics take the rest.
-        let sideW: CGFloat = lyricsVisible ? pad + 48 + 4 : 0
-        let paneH = max(0, bounds.height - top - 8)
-        lyricsPane.frame = NSRect(x: sideW, y: top, width: max(0, w - sideW), height: paneH)
+        for card in cards.values {
+            let origin = NSPoint(x: (bounds.width - card.frame.width) / 2, y: 0)
+            if card.frame.origin != origin { card.setFrameOrigin(origin) }
+        }
+        layoutEdges()
+    }
+
+    /// Everything that rides on the island's edges: moves with every frame of the island, but never changes size.
+    private func layoutEdges() {
+        let (x0, w) = span
         // wings: the icon tile gets the same margin on the left, top and bottom
         let tile: CGFloat = 24
         let m = max((bandH - tile) / 2, 0)
-        let leftInset: CGFloat = bandH > notchH ? m : 14        // compact pill: even margins; expanded: wing icons
-        let rightInset: CGFloat = bandH > notchH ? (rightSize.width > tile ? m + 6 : m) : 14
-        leftView?.frame = NSRect(x: leftInset, y: (bandH - leftSize.height) / 2, width: leftSize.width, height: leftSize.height)
-        rightView?.frame = NSRect(x: w - rightInset - rightSize.width, y: (bandH - rightSize.height) / 2,
-                                  width: rightSize.width, height: rightSize.height)
-        activityRow.frame = NSRect(x: 8, y: bandH + 1, width: max(0, w - 16), height: 34)
-        // media
+        let t = min(1, max(0, (bandH - notchH) / 8))      // 1 in the compact pill (even margins), 0 beside an open card; between while moving
+        let leftInset = 14 + (m - 14) * t
+        func left(_ v: NSView, _ size: CGSize) {
+            v.frame = NSRect(x: x0 + leftInset, y: (bandH - size.height) / 2, width: size.width, height: size.height)
+        }
+        func right(_ v: NSView, _ size: CGSize) {
+            let inset = 14 + ((size.width > tile ? m + 6 : m) - 14) * t
+            v.frame = NSRect(x: x0 + w - inset - size.width, y: (bandH - size.height) / 2, width: size.width, height: size.height)
+        }
+        if let leftView { left(leftView, leftSize) }
+        if let rightView { right(rightView, rightSize) }
+        for v in departingLeft where v.superview === self { left(v, v.frame.size) }
+        for v in departingRight where v.superview === self { right(v, v.frame.size) }
+        let rw = max(0, rowWidth ?? (w - 16))
+        activityRow.frame = NSRect(x: (bounds.width - rw) / 2, y: bandH + 1, width: rw, height: 34)
+        // the one-line banner (charging, low battery): left / right inset 14 inside the body
+        bTitle.frame = NSRect(x: x0 + 14, y: (notchH - 20) / 2, width: 100, height: 20)
+        bGlyph.frame = NSRect(x: x0 + w - 14 - 34, y: (notchH - 15) / 2, width: 34, height: 15)
+        bPct.frame = NSRect(x: x0 + w - 14 - 34 - 8 - 56, y: (notchH - 20) / 2, width: 56, height: 20)
+    }
+
+    private var pad: CGFloat { 16 }
+    private var top: CGFloat { notchH + 2 }
+
+    private func arrangeMedia(_ size: CGSize) {
+        let w = size.width
+        // Lyrics replace the media card's content in place, at the card's own size.
+        // The cover and the level bars stay in a column on the left; the lyrics take the rest.
+        let sideW: CGFloat = lyricsVisible ? pad + 48 + 4 : 0
+        let paneH = max(0, size.height - top - 8)
+        lyricsPane.frame = NSRect(x: sideW, y: top, width: max(0, w - sideW), height: paneH)
         let oldArt = art.frame, oldEq = bodyEq.frame
         let sideTop = top + max(0, (paneH - 78) / 2)          // cover (48) + gap (10) + bars (20), centred beside the lyrics
         art.frame = NSRect(x: pad, y: lyricsVisible ? sideTop : top, width: 48, height: 48)
@@ -316,7 +432,7 @@ final class Content: Flip {
         artistL.frame = NSRect(x: tx, y: top + 25, width: tw, height: 18)
         bodyEq.frame = lyricsVisible ? NSRect(x: pad + 14, y: sideTop + 58, width: 20, height: 20)
                                      : NSRect(x: w - pad - 20, y: top + 6, width: 20, height: 20)
-        progress.frame = NSRect(x: pad, y: top + 50, width: w - 2 * pad, height: 22)      // a taller hit area around the 4pt line
+        progress.frame = NSRect(x: pad, y: top + 50, width: w - 2 * pad, height: 22)      // a taller hit area around the thin line
         elapsedL.frame = NSRect(x: pad, y: top + 62, width: 60, height: 14)
         remainL.frame = NSRect(x: w - pad - 60, y: top + 62, width: 60, height: 14)
         let cy = top + 76
@@ -329,47 +445,51 @@ final class Content: Flip {
                                       : NSRect(x: w - pad - 24, y: cy + 6, width: 24, height: 28)
         if slideSideColumn {
             slideSideColumn = false
-            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, window != nil {
-                let targets: [(NSView, NSRect, NSRect)] = [(art, art.frame, oldArt), (bodyEq, bodyEq.frame, oldEq)]
-                for (v, _, old) in targets { v.frame = old }           // start from where they were ...
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.22; ctx.allowsImplicitAnimation = true
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                    for (v, new, _) in targets { v.animator().frame = new }     // ... and glide to the new spot
-                }
+            if let card = cards[.media], window != nil, oldArt.width > 0 {      // the cover and the bars travel to their new spots
+                art.travel(from: card.convert(oldArt, to: nil))
+                bodyEq.travel(from: card.convert(oldEq, to: nil))
             }
         }
-        // timer
+    }
+
+    private func arrangeTimer(_ size: CGSize) {
+        let w = size.width
         pauseB.frame = NSRect(x: pad, y: top + 2, width: 44, height: 44)
         cancelB.frame = NSRect(x: pad + 52, y: top + 2, width: 44, height: 44)
         tLabel.frame = NSRect(x: w - pad - 150, y: top - 2, width: 150, height: 16)
         tTime.frame = NSRect(x: w - pad - 158, y: top + 10, width: 158, height: 42)
-        // banner (left/right inset 14 inside the body)
-        bTitle.frame = NSRect(x: 14, y: (notchH - 20) / 2, width: 100, height: 20)
-        bAir.frame = NSRect(x: 6, y: (notchH - 26) / 2, width: 28, height: 26)
-        bGlyph.frame = NSRect(x: w - 14 - 34, y: (notchH - 15) / 2, width: 34, height: 15)
-        bPct.frame = NSRect(x: w - 14 - 34 - 8 - 56, y: (notchH - 20) / 2, width: 56, height: 20)
-        bRing.frame = NSRect(x: w - 6 - 26, y: (notchH - 26) / 2, width: 26, height: 26)
-        if bannerIsAir {
-            bAir.frame = NSRect(x: pad, y: top + 9, width: 32, height: 32)
-            aTitle.frame = NSRect(x: pad + 44, y: top + 7, width: max(0, w - pad * 2 - 102), height: 18)
-            aState.frame = NSRect(x: pad + 44, y: top + 29, width: max(0, w - pad * 2 - 102), height: 16)
-            bRing.frame = NSRect(x: w - pad - 28, y: top + 5, width: 28, height: 28)
-            aBattery.frame = NSRect(x: w - pad - 70, y: top + 36, width: 70, height: 16)
-        }
-        // HUD
+    }
+
+    private func arrangeAirPods(_ size: CGSize) {
+        let w = size.width
+        bAir.frame = NSRect(x: pad, y: top + 9, width: 32, height: 32)
+        aTitle.frame = NSRect(x: pad + 44, y: top + 7, width: max(0, w - pad * 2 - 102), height: 18)
+        aState.frame = NSRect(x: pad + 44, y: top + 29, width: max(0, w - pad * 2 - 102), height: 16)
+        bRing.frame = NSRect(x: w - pad - 28, y: top + 5, width: 28, height: 28)
+        aBattery.frame = NSRect(x: w - pad - 70, y: top + 36, width: 70, height: 16)
+    }
+
+    private func arrangeHUD(_ size: CGSize) {
         hIcon.frame = NSRect(x: pad, y: top + 6, width: 24, height: 24)          // below the notch, icon on the left
-        hBar.frame = NSRect(x: pad + 24 + 14, y: top + 7, width: max(0, w - pad - 24 - 14 - pad), height: 22)
-        // alert
-        alertL.frame = NSRect(x: pad, y: notchH + 6, width: w - 2 * pad, height: 22)
-        // file
+        hBar.frame = NSRect(x: pad + 24 + 14, y: top + 7, width: max(0, size.width - pad - 24 - 14 - pad), height: 22)
+    }
+
+    private func arrangeAlert(_ size: CGSize) {
+        alertL.frame = NSRect(x: pad, y: notchH + 6, width: size.width - 2 * pad, height: 22)
+    }
+
+    private func arrangeFile(_ size: CGSize) {
+        let w = size.width
         fIcon.frame = NSRect(x: pad, y: top, width: 48, height: 48)
         let fx = pad + 48 + 12, fw = max(0, w - fx - pad)
         fName.frame = NSRect(x: fx, y: top + 4, width: fw, height: 20)
         fSub.frame = NSRect(x: fx, y: top + 25, width: fw, height: 16)
         fRevealB.frame = NSRect(x: w - pad - 88, y: top + 52, width: 40, height: 40)
         fRemoveB.frame = NSRect(x: w - pad - 40, y: top + 52, width: 40, height: 40)
-        // info
+    }
+
+    private func arrangeInfo(_ size: CGSize) {
+        let w = size.width
         // the value sits on the title's line, so the second line can use the whole width
         let trailW: CGFloat = 72, ix = pad + 32 + 12
         iIcon.frame = NSRect(x: pad, y: top + 2, width: 32, height: 32)
@@ -377,14 +497,21 @@ final class Content: Flip {
         iSub.frame = NSRect(x: ix, y: top + 22, width: max(0, w - ix - pad), height: 16)
         iTrail.frame = NSRect(x: w - pad - trailW, y: top, width: trailW, height: 22)
         iBar.frame = NSRect(x: pad, y: top + 46, width: max(0, w - 2 * pad), height: 6)
-        // note
-        noteView.frame = NSRect(x: NoteView.pad, y: top, width: max(0, w - 2 * NoteView.pad), height: max(0, bounds.height - top - 12))
-        // drop hint
-        dropIcon.frame = NSRect(x: pad, y: top + 6, width: 36, height: 36)
-        dropHint.frame = NSRect(x: pad + 46, y: top + 14, width: max(0, w - pad * 2 - 46), height: 20)
     }
 
-    /// Cross-fade every element to what the current shape/body/wings need.
+    private func arrangeNote(_ size: CGSize) {
+        noteView.frame = NSRect(x: NoteView.pad, y: top, width: max(0, size.width - 2 * NoteView.pad), height: max(0, size.height - top - 12))
+    }
+
+    private func arrangeDrop(_ size: CGSize) {
+        dropIcon.frame = NSRect(x: pad, y: top + 6, width: 36, height: 36)
+        dropHint.frame = NSRect(x: pad + 46, y: top + 14, width: max(0, size.width - pad * 2 - 46), height: 20)
+    }
+
+    // MARK: visibility
+
+    /// Cross-fades every element to what the current shape / body / wings need. What leaves goes first and quickly, what
+    /// arrives follows a beat later, so two cards are never read on top of each other.
     func applyVisibility(expanded: Bool) {
         let b = body
         let card = expanded && b == .media && !lyricsVisible        // the card's own content; lyrics take its place
@@ -412,21 +539,47 @@ final class Content: Flip {
             (iTrail, expanded && b == .info), (iBar, expanded && b == .info && infoShowsBar),
             (noteView, expanded && b == .note),
         ]
-        // When one card replaces another only the incoming views fade in; the outgoing ones leave at once. Fading both at the
-        // same time shows two half-transparent cards over each other, which reads as a flash.
-        let swapping = lastVisibilityBody != nil && lastVisibilityBody != b && want.contains { $0.1 }
-        lastVisibilityBody = b
+        // another card, or the lyrics taking over the music card: one thing replaces another
+        let swapping = lastVisibilityBody != nil && (lastVisibilityBody != b || lastVisibilityLyrics != lyricsVisible) && want.contains { $0.1 }
+        lastVisibilityBody = b; lastVisibilityLyrics = lyricsVisible
+        let reduce = Motion.reduce
+        var arriving = Set<ObjectIdentifier>(), leaving: [NSView] = []
         for (v, on) in want {
             let a: CGFloat = on ? (v === fRevealB && !fRevealB.isEnabled ? Self.dimmedAlpha : 1) : 0
             let key = ObjectIdentifier(v)
-            if lastAlpha[key] == a { continue }
+            let previous = lastAlpha[key]
+            if previous == a { continue }
             lastAlpha[key] = a
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : (on ? 0.22 : (swapping ? 0 : (ending ? 0.3 : 0.16)))
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                v.animator().alphaValue = a
+            if on {
+                if (previous ?? 0) == 0 { arriving.insert(key) }
+                v.fade(to: a, duration: reduce ? 0.18 : 0.26, delay: swapping ? 0.07 : 0.03, timing: Motion.appear)
+            } else {
+                if (previous ?? 0) > 0 { leaving.append(v) }
+                v.fade(to: a, duration: reduce ? 0.12 : (swapping ? 0.09 : (ending ? 0.3 : 0.12)), timing: Motion.leave)
             }
         }
+        if arriving.contains(ObjectIdentifier(bGlyph)) { bGlyph.replay() }       // the charge pours in
+        if arriving.contains(ObjectIdentifier(bRing)) { bRing.replay() }
+        playChange(want: want, arriving: arriving, leaving: leaving, swapping: swapping)
+    }
+
+    /// Moves the new content of a changed card (or song) into place, and the old one out of the way.
+    private func playChange(want: [(NSView, Bool)], arriving: Set<ObjectIdentifier>, leaving: [NSView], swapping: Bool) {
+        guard let change else { return }
+        self.change = nil
+        let moving: [NSView] = change.card ? [art, titleL, artistL, fIcon, fName, fSub, tTime, tLabel, iIcon, iTitle, iSub, iTrail, alertL] : [titleL, artistL]
+        let on = Set(want.filter { $0.1 }.map { ObjectIdentifier($0.0) })
+        let dx = change.direction * 28
+        for v in moving where on.contains(ObjectIdentifier(v)) {
+            let new = arriving.contains(ObjectIdentifier(v))
+            if !new, !Motion.reduce, let layer = v.layer {          // same view, new content: it re-appears
+                let appear = CABasicAnimation(keyPath: "opacity")
+                appear.fromValue = 0.2; appear.toValue = v.alphaValue; appear.duration = 0.24
+                layer.add(appear, forKey: "swap")
+            }
+            v.slide(dx: dx, dy: dx == 0 ? 5 : 0, delay: new && swapping ? 0.07 : 0)
+        }
+        if dx != 0 { for v in leaving { v.slide(dx: -dx, leaving: true, duration: 0.16) } }
     }
 }
 

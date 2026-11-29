@@ -25,12 +25,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var idleHold: IdleHold? { didSet { pasteKey.enabled = idleHold != nil } }     // the empty notch is held down (see App+Note.swift)
     let pasteKey = PasteKey()
     var note: String?                    // pasted text shown until it is clicked
+    var noteSizeCache: (text: String, screen: CGSize, w: CGFloat, h: CGFloat)?
 
     // spring-driven window size (smooth, interruptible, velocity-preserving)
     var link: CADisplayLink?
     var mainP: Piece!
     var rowView: ActivityRowView { c.activityRow }
-    var stiffness: CGFloat = 400, damping: CGFloat = 30     // the island's own spring (changes with the shape)
+    var stiffness = SpringSpec.compact.stiffness, damping = SpringSpec.compact.friction     // the island's spring (changes with the shape)
+    var lastFrame: CFTimeInterval?                          // the previous animation frame (nil while the link rests)
+    let lyricsDriver = FrameDriver()                        // lyrics move with the screen's refresh
+    var shownKind: ActKind?                                 // the activity on the card at the last refresh (slide direction)
+    var shownExpanded = false
     var signalSources: [DispatchSourceSignal] = []
     var simLux: Double?
     var atRest = true                      // spring has settled
@@ -55,6 +60,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var locked = false                 // pinned by tapping the expanded island: ignores outside clicks / Esc / sensor until tapped again
     var hoverUntil = Date.distantPast
     var missionControl = false         // Mission Control is up: the island folds away (even when locked) and comes back after
+    var missionControlBusy = false, missionControlRecheck = false
     var windowsHidden = false          // the island's windows are off screen (mirroring or a locked screen)
     var mirrorCallbackRegistered = false
     var hoverLeftAt: Date?
@@ -218,19 +224,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             src.setEventHandler { [weak self] in self?.releaseAutoBrightness(); self?.saveTimerIfChanged(); exit(0) }
             src.resume(); signalSources.append(src)
         }
-        panel = makePanel(frame(for: .collapsed))
-
-        view = IslandView(frame: NSRect(origin: .zero, size: panel.frame.size))
-        view.content.notchH = notchH
-        view.autoresizingMask = [.width, .height]
+        makeIsland()
         view.onPress = { [weak self] in self?.pressBegan() }
         view.onRelease = { [weak self] inside in self?.pressEnded(inside: inside) }
-        panel.contentView = view
-        panel.orderFrontRegardless()
-        makeSticky(panel)
-        let r0 = frame(for: .collapsed)
-        mainP = Piece(panel: panel); mainP.active = true; mainP.visible = true
-        mainP.x.jump(r0.minX); mainP.w.jump(r0.width); mainP.h.jump(r0.height)
         rowView.onPress = { [weak self] in self?.pressBegan() }
         rowView.onRelease = { [weak self] inside in self?.pressEnded(inside: inside) }
         wire(c.prevB, #selector(prevTapped)); wire(c.playB, #selector(playPauseTapped)); wire(c.nextB, #selector(nextTapped))
@@ -245,14 +241,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.refreshUI(); self.applyShape()
         }
         wire(c.pauseB, #selector(timerToggleTapped)); wire(c.cancelB, #selector(timerCancelTapped))
-        attachShadow(to: mainP) { [weak self] size in
-            notchPath(size.width, size.height, earL: self?.view.earLeft ?? true, earR: self?.view.earRight ?? true)
-        }
-        mainP.shadow?.orderFrontRegardless(); mainP.shadow.map { makeSticky($0) }
         makeSlotItems()
-        link = screen.displayLink(target: self, selector: #selector(animTick(_:)))
-        link?.add(to: .main, forMode: .common)
-        link?.isPaused = true
 
         if let t = demoAlert { showAlert(t) }
         if demoTimer { timer.toggle(); pinned = true }

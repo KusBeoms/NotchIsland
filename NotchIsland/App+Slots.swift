@@ -27,10 +27,15 @@ extension App {
         guard case .file(let u) = k else { return nil }
         let icon = FilePreviewView()
         icon.setFile(u)
-        let it = SlotItem(icon: icon, detail: NSView(), detailSize: .zero)
+        let tag = makeLabel(12, .semibold, fileTagColor(icon.kind), align: .center)
+        tag.stringValue = icon.kind.tag(for: u)
+        let it = SlotItem(icon: icon, detail: tag, detailSize: CGSize(width: 38, height: 16))
         slotItems[k] = it
         return it
     }
+
+    /// The tag beside the notch in the kind's colour (its lighter shade reads well on black).
+    func fileTagColor(_ kind: FileKind) -> NSColor { kind.usesSystemIcon ? NSColor(white: 1, alpha: 0.75) : kind.colors.0 }
 
     func makeSlotItems() {
         slotItems[.media] = SlotItem(icon: ArtView(radius: 6), detail: EqView(), detailSize: CGSize(width: 20, height: 16))
@@ -56,7 +61,13 @@ extension App {
     /// Updates what the small slot views show.
     func refreshSlots() {
         for (kind, item) in slotItems {
-            if case .file(let url) = kind { (item.icon as? FilePreviewView)?.setFile(url) }
+            guard case .file(let url) = kind, let icon = item.icon as? FilePreviewView else { continue }
+            icon.setFile(url)
+            if let tag = item.detail as? NSTextField {
+                setText(tag, icon.kind.tag(for: url))
+                let color = fileTagColor(icon.kind)
+                if tag.textColor != color { tag.textColor = color }
+            }
         }
         if let it = slotItem(.media), let art = it.icon as? ArtView, let eq = it.detail as? EqView {
             art.setImage(artwork); eq.color = artColor
@@ -103,20 +114,28 @@ extension App {
     }
 
     func fade(_ v: NSView, to a: CGFloat) {
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = a > 0 ? 0.28 : 0.35
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            v.animator().alphaValue = a
-        }
+        v.fade(to: a, duration: a > 0 ? 0.28 : 0.2, delay: a > 0 ? 0.04 : 0, timing: a > 0 ? Motion.appear : Motion.leave)
     }
 
     /// Hands the slot views to the windows that now show them; views that are no longer shown fade out.
     func placeSlots(_ plan: Plan) {
+        // where each small view is on screen now, so that one moving to another slot can travel there
+        var shownAt: [ObjectIdentifier: NSRect] = [:]
+        if motionVisible { for v in usedViews where v.window === panel && v.alphaValue > 0.5 { shownAt[ObjectIdentifier(v)] = v.presentedRect } }
+        let oldLeft = c.leftView, oldRight = c.rightView
         var now: [NSView] = []
         func use(_ v: NSView, in host: NSView) {
             now.append(v)
-            if v.superview !== host { v.removeFromSuperview(); host.addSubview(v); v.alphaValue = 0 }
-            if v.alphaValue < 1 { fade(v, to: 1) }
+            var entering = false
+            if v.superview !== host {
+                v.removeFromSuperview(); host.addSubview(v)
+                entering = shownAt[ObjectIdentifier(v)] == nil                 // a view that moves over stays visible
+                v.alphaValue = entering ? 0 : 1
+            }
+            if v.alphaValue < 1 {
+                // the row comes in a beat later, once a closing card has left the space it appears in
+                v.fade(to: 1, duration: 0.3, delay: host === rowView ? 0.12 : 0.04, timing: Motion.appear, from: entering ? 0 : nil)
+            }
         }
         if let lk = plan.left, let it = slotItem(lk) {
             // a single activity: icon on the left, detail on the right. Several: the compact view (icon, or % for charging)
@@ -131,24 +150,47 @@ extension App {
         } else { c.rightView = nil }
         let pitems = plan.row.compactMap { slotItem($0) }
         for it in pitems { use(it.icon, in: rowView); use(it.detail, in: rowView) }
-        let wasHidden = rowView.isHidden
-        rowView.items = pitems
-        rowView.isHidden = pitems.isEmpty
-        if wasHidden && !pitems.isEmpty {
-            rowView.alphaValue = 0
-            fade(rowView, to: 1)
-        }
+        showRow(pitems)
         c.needsLayout = true
         let nowIDs = Set(now.map { ObjectIdentifier($0) })
         let stale = usedViews.filter { !nowIDs.contains(ObjectIdentifier($0)) }
         for v in stale { fade(v, to: 0) }
+        // what fades out beside the notch keeps riding on its edge
+        func departing(_ list: [NSView], _ old: NSView?) -> [NSView] {
+            (list + [old].compactMap { $0 }).filter { !nowIDs.contains(ObjectIdentifier($0)) && $0.superview === c }
+        }
+        c.departingLeft = departing(c.departingLeft, oldLeft)
+        c.departingRight = departing(c.departingRight, oldRight)
         usedViews = now
         if !stale.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 guard let s = self else { return }
                 let keep = Set(s.usedViews.map { ObjectIdentifier($0) })
                 for v in stale where !keep.contains(ObjectIdentifier(v)) { v.removeFromSuperview() }
+                s.c.departingLeft.removeAll { $0.superview == nil }
+                s.c.departingRight.removeAll { $0.superview == nil }
             }
         }
+        if !shownAt.isEmpty {                                     // moved views glide from where they were
+            view.layoutSubtreeIfNeeded()
+            for v in now { if let from = shownAt[ObjectIdentifier(v)] { v.travel(from: from) } }
+        }
+    }
+
+    /// Shows or hides the row of the third and later activities. Its views fade one by one (a view that moves between the
+    /// row and a wing stays visible on the way); an emptied row goes once they have faded.
+    private func showRow(_ items: [SlotItem]) {
+        if items.isEmpty {
+            guard !rowView.isHidden else { return }
+            func remove() { rowView.items = []; rowView.isHidden = true }
+            guard motionVisible else { remove(); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self, self.lastPlan?.row.isEmpty != false else { return }
+                remove()
+            }
+            return
+        }
+        rowView.items = items
+        rowView.isHidden = false
     }
 }

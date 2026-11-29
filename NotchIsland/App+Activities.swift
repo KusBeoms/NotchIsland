@@ -78,8 +78,8 @@ extension App {
             return
         }
         guard shape == .expanded else { return }
-        if lyricsVisible, c.lyricsPane.frame.contains(c.convert(e.locationInWindow, from: nil)) { return }
-        guard dialShown, e.locationInWindow.y < view.bottomInset + 66 else {           // on the card itself
+        if lyricsVisible, let media = c.cards[.media], c.lyricsPane.frame.contains(media.convert(e.locationInWindow, from: nil)) { return }
+        guard dialShown, view.convert(e.locationInWindow, from: nil).y < view.bottomInset + 66 else {           // on the card itself
             if cardKind == .media, let m = media, m.duration > 0 { scrubBy(finger / 450, m) }
             return
         }
@@ -135,7 +135,7 @@ extension App {
         let a = acts
         guard !a.isEmpty else { return }
         let idx = ((Int(dialPos.rounded()) % a.count) + a.count) % a.count          // endless: past the last comes the first
-        if a[idx] != cardKind { selected = a[idx] }
+        if a[idx] != cardKind { selected = a[idx]; wake() }
     }
 
     func settleDial() {
@@ -145,6 +145,7 @@ extension App {
         dialPos = r
         selected = acts[idx]
         view.dial.set(r, animated: true)
+        wake()
     }
 
     var cardKind: ActKind? { if let s = selected, acts.contains(s) { return s }; return acts.first }

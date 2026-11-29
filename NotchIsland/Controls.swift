@@ -24,6 +24,7 @@ final class ArtView: NSView {
         layer?.cornerRadius = radius
         layer?.masksToBounds = true
         layer?.contentsGravity = .resizeAspectFill
+        layer?.minificationFilter = .trilinear          // no shimmer while the cover shrinks into its slot
         layer?.backgroundColor = NSColor(white: 0.22, alpha: 1).cgColor
         note.image = NSImage(systemSymbolName: "music.note", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
@@ -50,13 +51,16 @@ final class ArtView: NSView {
 final class EqView: NSView {
     private var bars: [CALayer] = []
     private var animating = false, fake = false
-    private var timer: Timer?, quietSince: CFAbsoluteTime?
+    private var timer: Timer?, quietSince: CFAbsoluteTime?, lastTick: CFTimeInterval = 0
     private var levels: [CGFloat] = [CGFloat](repeating: 0.3, count: 5)
+    /// How often the levels are read. The bars move between readings on the render server, so they stay smooth at the
+    /// screen's own rate.
+    private static let sample: CFTimeInterval = 1.0 / 30
     var color: NSColor = accent {
         didSet {
             guard color != oldValue else { return }
             CATransaction.begin()
-            CATransaction.setAnimationDuration(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.3)
+            CATransaction.setAnimationDuration(Motion.reduce ? 0 : 0.3)
             bars.forEach { $0.backgroundColor = color.cgColor }
             CATransaction.commit()
         }
@@ -93,41 +97,53 @@ final class EqView: NSView {
         animating = p
         if p {
             AudioLevels.shared.retain()
-            let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
-            t.tolerance = 0.01
+            lastTick = 0
+            let t = Timer(timeInterval: Self.sample, repeats: true) { [weak self] _ in self?.tick() }
+            t.tolerance = 0.004
             RunLoop.main.add(t, forMode: .common); timer = t
         } else {
             AudioLevels.shared.release()
             timer?.invalidate(); timer = nil
             setFake(false)
-            glide(to: [CGFloat](repeating: 0.3, count: 5), rate: 0.25)
+            levels = [CGFloat](repeating: 0.3, count: 5)
+            show(duration: 0.35, timing: Motion.appear)              // the bars settle instead of freezing where they were
         }
     }
 
     private func tick() {
         guard animating else { return }
+        let now = CACurrentMediaTime()
+        let dt = lastTick > 0 ? min(0.1, now - lastTick) : Self.sample
+        lastTick = now
         let a = AudioLevels.shared
         if a.fresh {
             setFake(false)
-            glide(to: a.bands.map { 0.18 + 0.82 * CGFloat($0) }, rate: 0.55)
+            glide(to: a.bands.map { 0.18 + 0.82 * CGFloat($0) }, rate: 0.55, dt: dt)
             quietSince = nil
         } else {
-            let now = CFAbsoluteTimeGetCurrent()
-            if quietSince == nil { quietSince = now }
-            if a.failed, now - quietSince! > 1.0 { setFake(true) }
-            else if !a.failed { glide(to: [CGFloat](repeating: 0.18, count: 5), rate: 0.3) }     // restarting the tap: rest, never a canned loop       // still no audio tap after a while (permission missing / unsupported): canned bounce
+            let clock = CFAbsoluteTimeGetCurrent()
+            if quietSince == nil { quietSince = clock }
+            if a.failed, clock - quietSince! > 1.0 { setFake(true) }       // still no audio tap after a while (permission missing / unsupported): canned bounce
+            else if !a.failed { glide(to: [CGFloat](repeating: 0.18, count: 5), rate: 0.3, dt: dt) }     // restarting the tap: rest, never a canned loop
         }
     }
 
-    /// Eases the bars to `target`; fast on the way up and slower on the way down, like a real meter.
-    private func glide(to target: [CGFloat], rate: CGFloat) {
+    /// Eases the bars to `target`; fast on the way up and slower on the way down, like a real meter. `rate` is per 1/30s.
+    private func glide(to target: [CGFloat], rate: CGFloat, dt: CFTimeInterval) {
         guard target.count >= bars.count, levels.count >= bars.count else { return }
-        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let steps = CGFloat(dt / Self.sample)
         for i in 0..<5 {
             let up = target[i] > levels[i]
-            levels[i] += (target[i] - levels[i]) * (up ? rate : rate * 0.45)
-            bars[i].transform = CATransform3DMakeScale(1, max(0.12, min(1, levels[i])), 1)
+            levels[i] += (target[i] - levels[i]) * (1 - pow(1 - (up ? rate : rate * 0.45), steps))
         }
+        show(duration: Self.sample * 1.5, timing: Motion.linear)        // a little longer than a reading, so it never stands still
+    }
+
+    private func show(duration: CFTimeInterval, timing: CAMediaTimingFunction) {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(duration)
+        CATransaction.setAnimationTimingFunction(timing)
+        for i in 0..<5 { bars[i].transform = CATransform3DMakeScale(1, max(0.12, min(1, levels[i])), 1) }
         CATransaction.commit()
     }
 
@@ -136,6 +152,11 @@ final class EqView: NSView {
         fake = on
         dlog("EQ \(ObjectIdentifier(self).hashValue % 9973) setFake(\(on))")
         for (i, l) in bars.enumerated() {
+            if let shown = l.presentation() {                     // carry on from what is on screen, not from where it was
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                l.transform = shown.transform; levels[i] = shown.transform.m22
+                CATransaction.commit()
+            }
             l.removeAllAnimations()
             guard on else { continue }
             let a = CABasicAnimation(keyPath: "transform.scale.y")
@@ -144,6 +165,7 @@ final class EqView: NSView {
             a.autoreverses = true; a.repeatCount = .infinity
             a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             a.timeOffset = Double(i) * 0.13
+            a.isRemovedOnCompletion = false
             l.add(a, forKey: "eq")
         }
     }
@@ -151,38 +173,63 @@ final class EqView: NSView {
 
 final class ProgressBar: FocusableControl {
     private let track = CALayer(), fill = CALayer()
-    private static let lineH: CGFloat = 4
+    /// The line is thin at rest, thicker under the pointer and thickest while it is being dragged (so it reads as grabbed).
+    private var lineH: CGFloat { scrubbing ? 7 : (hovering ? 6 : 4) }
+    private var hovering = false { didSet { if hovering != oldValue { thicken() } } }
+    private(set) var scrubbing = false { didSet { if scrubbing != oldValue { thicken() } } }
+    private var hoverArea: NSTrackingArea?
     /// Called while the pointer scrubs (final == false) and when it lets go (final == true), with the position 0...1.
     var onScrub: ((CGFloat, Bool) -> Void)?
     var fraction: CGFloat = 0 {
         didSet {
             guard fraction != oldValue else { return }
-            let from = fill.presentation()?.frame ?? fill.frame
-            relayout()
-            let a = CABasicAnimation(keyPath: "bounds.size.width")
-            a.fromValue = from.width; a.toValue = fill.bounds.width
-            a.duration = 0.15; a.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            fill.add(a, forKey: "progress")
+            relayout(animated: !scrubbing)               // under the finger it follows at once
         }
     }
     init() {
         super.init(frame: .zero)
         wantsLayer = true
         track.backgroundColor = NSColor(white: 1, alpha: Tone.track).cgColor
-        track.cornerRadius = ProgressBar.lineH / 2
         fill.backgroundColor = NSColor(white: 1, alpha: 0.9).cgColor
-        fill.cornerRadius = ProgressBar.lineH / 2
+        fill.anchorPoint = CGPoint(x: 0, y: 0.5)         // grows from the left edge (a centred anchor made the start wobble)
         layer?.addSublayer(track); layer?.addSublayer(fill)
     }
     required init?(coder: NSCoder) { fatalError() }
-    override func layout() { super.layout(); relayout() }
-    private func relayout() {
+    override func layout() { super.layout(); relayout(animated: false) }
+    private func relayout(animated: Bool) {
+        let width = bounds.width * min(max(fraction, 0), 1), h = lineH
+        let from = fill.presentation()?.bounds.width ?? fill.bounds.width
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        let y = (bounds.height - ProgressBar.lineH) / 2
-        track.frame = CGRect(x: 0, y: y, width: bounds.width, height: ProgressBar.lineH)
-        fill.frame = CGRect(x: 0, y: y, width: bounds.width * min(max(fraction, 0), 1), height: ProgressBar.lineH)
+        track.frame = CGRect(x: 0, y: (bounds.height - h) / 2, width: bounds.width, height: h)
+        fill.bounds = CGRect(x: 0, y: 0, width: width, height: h)
+        fill.position = CGPoint(x: 0, y: bounds.height / 2)
+        track.cornerRadius = h / 2; fill.cornerRadius = h / 2
+        CATransaction.commit()
+        guard animated, !Motion.reduce, window != nil, abs(width - from) > 0.01 else { fill.removeAnimation(forKey: "progress"); return }
+        let a = CABasicAnimation(keyPath: "bounds.size.width")
+        a.fromValue = from; a.toValue = width
+        // playback creeping forward is drawn at a constant speed (an eased step each refresh would pulse); a jump eases
+        let creeping = width >= from && width - from < 6
+        a.duration = creeping ? 0.12 : 0.3
+        a.timingFunction = creeping ? Motion.linear : Motion.appear
+        fill.add(a, forKey: "progress")
+    }
+    private func thicken() {
+        let h = lineH
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(Motion.reduce ? 0 : 0.22)
+        CATransaction.setAnimationTimingFunction(Motion.appear)
+        for l in [track, fill] { l.bounds.size.height = h; l.cornerRadius = h / 2 }
         CATransaction.commit()
     }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area); hoverArea = area
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .slider }
     override func accessibilityValue() -> Any? { Double(fraction) }
@@ -208,28 +255,51 @@ final class ProgressBar: FocusableControl {
         fraction = f
         onScrub?(f, final)
     }
-    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self); scrub(event, final: false) }
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self); scrubbing = true; scrub(event, final: false) }
     override func mouseDragged(with event: NSEvent) { scrub(event, final: false) }
-    override func mouseUp(with event: NSEvent) { scrub(event, final: true) }
+    override func mouseUp(with event: NSEvent) { scrub(event, final: true); scrubbing = false }
 }
 
-/// Pill-shaped battery with a coloured fill (like the iPhone charging banner).
+/// Pill-shaped battery with a coloured fill (like the iPhone charging banner). The charge pours in when it appears.
 final class BatteryGlyph: NSView {
-    var fraction: CGFloat = 0 { didSet { needsDisplay = true } }
-    var color: NSColor = bannerGreen { didSet { needsDisplay = true } }
-    override func draw(_ dirtyRect: NSRect) {
-        let tipW: CGFloat = 3
-        let body = NSRect(x: 0, y: 0, width: bounds.width - tipW - 1, height: bounds.height)
-        let shape = NSBezierPath(roundedRect: body, xRadius: 5, yRadius: 5)
-        NSColor(white: 1, alpha: 0.28).setFill(); shape.fill()
-        NSGraphicsContext.saveGraphicsState()
-        shape.addClip()
-        color.setFill()
+    private let shell = CALayer(), fill = CALayer(), tip = CALayer()
+    var fraction: CGFloat = 0 { didSet { if fraction != oldValue { place() } } }
+    var color: NSColor = bannerGreen { didSet { fill.backgroundColor = color.cgColor } }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        shell.backgroundColor = NSColor(white: 1, alpha: 0.28).cgColor
+        shell.cornerRadius = 5; shell.masksToBounds = true
+        fill.anchorPoint = .zero
+        fill.backgroundColor = color.cgColor
+        tip.backgroundColor = NSColor(white: 1, alpha: 0.28).cgColor
+        tip.cornerRadius = 1.5
+        shell.addSublayer(fill)
+        layer?.addSublayer(shell); layer?.addSublayer(tip)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    private static let tipW: CGFloat = 3
+    private var fillWidth: CGFloat {
         let f = min(max(fraction, 0), 1)
-        NSRect(x: 0, y: 0, width: f > 0 ? max(5, body.width * f) : 0, height: body.height).fill()
-        NSGraphicsContext.restoreGraphicsState()
-        NSColor(white: 1, alpha: 0.28).setFill()
-        NSBezierPath(roundedRect: NSRect(x: body.maxX + 1, y: bounds.midY - 2.5, width: tipW, height: 5), xRadius: 1.5, yRadius: 1.5).fill()
+        return f > 0 ? max(5, (bounds.width - Self.tipW - 1) * f) : 0
+    }
+    override func layout() { super.layout(); place() }
+    private func place() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        shell.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - Self.tipW - 1), height: bounds.height)
+        fill.position = .zero
+        fill.bounds = CGRect(x: 0, y: 0, width: fillWidth, height: bounds.height)
+        tip.frame = CGRect(x: shell.frame.maxX + 1, y: bounds.midY - 2.5, width: Self.tipW, height: 5)
+        CATransaction.commit()
+    }
+    func replay() {
+        guard !Motion.reduce, window != nil else { return }
+        layoutSubtreeIfNeeded()
+        let a = CABasicAnimation(keyPath: "bounds.size.width")
+        a.fromValue = 0; a.toValue = fillWidth
+        a.duration = 0.7; a.timingFunction = Motion.appear
+        a.beginTime = fill.convertTime(CACurrentMediaTime(), from: nil) + 0.12; a.fillMode = .backwards
+        fill.add(a, forKey: "pour")
     }
 }
 
@@ -243,12 +313,19 @@ final class RingView: NSView {
             let to = min(max(fraction, 0), 1)
             CATransaction.begin(); CATransaction.setDisableActions(true)
             prog.strokeEnd = to; CATransaction.commit()
-            let a = CABasicAnimation(keyPath: "strokeEnd")
-            a.fromValue = from; a.toValue = to; a.duration = 0.4
-            a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            prog.add(a, forKey: "level")
+            animate(from: from, to: to, duration: 0.4)
         }
     }
+    private func animate(from: CGFloat, to: CGFloat, duration: CFTimeInterval, delay: CFTimeInterval = 0) {
+        guard !Motion.reduce else { return }
+        let a = CABasicAnimation(keyPath: "strokeEnd")
+        a.fromValue = from; a.toValue = to; a.duration = duration
+        a.timingFunction = Motion.appear                  // repeated updates (a download) flow instead of stopping each time
+        if delay > 0 { a.beginTime = prog.convertTime(CACurrentMediaTime(), from: nil) + delay; a.fillMode = .backwards }
+        prog.add(a, forKey: "level")
+    }
+    /// The ring sweeps up to its value (when the AirPods card appears).
+    func replay() { if window != nil { animate(from: 0, to: prog.strokeEnd, duration: 0.7, delay: 0.12) } }
     var color: NSColor = bannerGreen { didSet { prog.strokeColor = color.cgColor } }
     init() {
         super.init(frame: .zero)
@@ -275,31 +352,43 @@ final class ThinBar: NSView {
     private let fill = CALayer()
     var color: NSColor = accent { didSet { fill.backgroundColor = color.cgColor } }
     /// 0...1, or nil when the total is not known.
-    var fraction: Double? { didSet { if fraction != oldValue { refresh() } } }
+    var fraction: Double? { didSet { if fraction != oldValue { refresh(animated: oldValue != nil) } } }
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor(white: 1, alpha: Tone.track).cgColor
         layer?.masksToBounds = true
         fill.backgroundColor = color.cgColor
+        fill.anchorPoint = .zero
         layer?.addSublayer(fill)
     }
     required init?(coder: NSCoder) { fatalError() }
-    override func layout() { super.layout(); layer?.cornerRadius = bounds.height / 2; refresh() }
-    private func refresh() {
+    override func layout() { super.layout(); layer?.cornerRadius = bounds.height / 2; refresh(animated: false) }
+    private func refresh(animated: Bool) {
+        let from = fill.presentation()?.bounds.width ?? fill.bounds.width
         CATransaction.begin(); CATransaction.setDisableActions(true)
         fill.cornerRadius = bounds.height / 2
         if let f = fraction {
             fill.removeAnimation(forKey: "sweep")
-            fill.frame = NSRect(x: 0, y: 0, width: bounds.width * CGFloat(min(max(f, 0), 1)), height: bounds.height)
+            fill.position = .zero
+            fill.bounds = CGRect(x: 0, y: 0, width: bounds.width * CGFloat(min(max(f, 0), 1)), height: bounds.height)
+            if animated, !Motion.reduce, window != nil {
+                let a = CABasicAnimation(keyPath: "bounds.size.width")
+                a.fromValue = from; a.toValue = fill.bounds.width
+                a.duration = 0.3; a.timingFunction = Motion.appear
+                fill.add(a, forKey: "level")
+            }
         } else {
             let w = bounds.width * 0.3
-            fill.frame = NSRect(x: -w, y: 0, width: w, height: bounds.height)
+            fill.removeAnimation(forKey: "level")
+            fill.position = CGPoint(x: -w, y: 0)
+            fill.bounds = CGRect(x: 0, y: 0, width: w, height: bounds.height)
             if fill.animation(forKey: "sweep") == nil, bounds.width > 0 {
                 let a = CABasicAnimation(keyPath: "position.x")
-                a.fromValue = -w / 2; a.toValue = bounds.width + w / 2
+                a.fromValue = -w; a.toValue = bounds.width
                 a.duration = 1.3; a.repeatCount = .infinity
                 a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                a.isRemovedOnCompletion = false
                 fill.add(a, forKey: "sweep")
             }
         }
@@ -316,15 +405,15 @@ final class LevelBar: FocusableControl {
     private var track: [CALayer] = [], fill: [CALayer] = []
     private let sTrack = CALayer(), sFill = CALayer(), knob = CALayer()
     private var shown: Float = 0, target: Float = 0
-    private var timer: Timer?
+    private let driver = FrameDriver()
     var onChange: ((Float) -> Void)?
 
     /// Pointer over the HUD: cells -> slider with a knob.
     var sliderMode = false {
         didSet {
             guard sliderMode != oldValue else { return }
-            CATransaction.begin(); CATransaction.setAnimationDuration(0.25)
-            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+            CATransaction.begin(); CATransaction.setAnimationDuration(Motion.reduce ? 0 : 0.25)
+            CATransaction.setAnimationTimingFunction(Motion.ease)
             seg.opacity = sliderMode ? 0 : 1
             slider.opacity = sliderMode ? 1 : 0
             CATransaction.commit()
@@ -389,18 +478,20 @@ final class LevelBar: FocusableControl {
         CATransaction.commit()
     }
 
-    /// Eased towards the new value; `animated: false` jumps (used while the pointer drags).
+    /// Eased towards the new value, a step per screen refresh; `animated: false` jumps (used while the pointer drags).
     func set(_ v: Float, animated: Bool) {
         target = min(max(v, 0), 1)
-        if !animated || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { shown = target; timer?.invalidate(); timer = nil; render(); return }
-        guard timer == nil, abs(shown - target) > 0.002 else { return }
-        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] tm in
-            guard let s = self else { tm.invalidate(); return }
-            s.shown += (s.target - s.shown) * 0.3
-            if abs(s.target - s.shown) < 0.002 { s.shown = s.target; tm.invalidate(); s.timer = nil }
+        func jump() { shown = target; driver.stop(); render() }
+        if !animated || Motion.reduce { jump(); return }
+        guard abs(shown - target) > 0.002 else { return }
+        let following = driver.start(in: self) { [weak self] dt, _ in
+            guard let s = self else { return true }
+            s.shown += (s.target - s.shown) * Float(1 - exp(-Double(dt) / 0.045))
+            if abs(s.target - s.shown) < 0.002 { s.shown = s.target }
             s.render()
+            return s.shown == s.target
         }
-        RunLoop.main.add(t, forMode: .common); timer = t
+        if !following { jump() }                       // not on screen: nothing to animate
     }
 
     private func pick(_ e: NSEvent) {
@@ -423,9 +514,16 @@ final class TimerRing: NSView {
     var fraction: CGFloat = 0 {
         didSet {
             guard abs(fraction - oldValue) > 0.0005 else { return }
-            CATransaction.begin(); CATransaction.setDisableActions(true)       // no easing: a lap wraps around instantly
-            prog.strokeEnd = min(max(fraction, 0), 1)
+            let from = prog.presentation()?.strokeEnd ?? prog.strokeEnd
+            let to = min(max(fraction, 0), 1)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            prog.strokeEnd = to
             CATransaction.commit()
+            // the steady creep glides between refreshes; a lap wrapping round (or a new timer) jumps
+            guard abs(to - from) < 0.05, window != nil, !Motion.reduce else { prog.removeAnimation(forKey: "creep"); return }
+            let a = CABasicAnimation(keyPath: "strokeEnd")
+            a.fromValue = from; a.toValue = to; a.duration = 0.12; a.timingFunction = Motion.linear
+            prog.add(a, forKey: "creep")
         }
     }
     var countdown = false { didSet { refreshStyle() } }
@@ -483,16 +581,17 @@ final class DialView: NSView {
     static let radius: CGFloat = 230                         // radius of the invisible circle
     static let bulge: CGFloat = 38                           // how far the rim hangs below the island's bottom edge
     struct Geometry { var body = NSRect.zero }
-    var geometry = Geometry() { didSet { relayout() } }
+    var geometry = Geometry() { didSet { if geometry.body != oldValue.body { relayout() } } }
     private var ticks: [CALayer] = []
+    private var lengths = [CGFloat](repeating: 0, count: 60)         // each tick's current length (its shadow path follows it)
     var count = 1 { didSet { if count != oldValue { relayout() } } }
     private(set) var position: CGFloat = 0                   // in activities: 0 = the first, 1 = the second...
-    private var target: CGFloat = 0
-    private var velocity: CGFloat = 0
-    private var timer: Timer?
+    private var spring = SpringV()
+    private let driver = FrameDriver()
     /// Light mode: dark ticks. Dark mode: light ticks. (Each tick also has an outline of the opposite colour, so it reads on
     /// any background without the screen having to be looked at.)
-    var lightAppearance = false { didSet { if lightAppearance != oldValue { relayout() } } }
+    var lightAppearance = false { didSet { if lightAppearance != oldValue { colour(); relayout() } } }
+    override var isHidden: Bool { didSet { if oldValue && !isHidden { relayout() } } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -505,8 +604,16 @@ final class DialView: NSView {
             l.bounds = CGRect(x: 0, y: 0, width: 4.4, height: 14)
             layer?.addSublayer(l); ticks.append(l)
         }
+        colour()
     }
     required init?(coder: NSCoder) { fatalError() }
+    private func colour() {
+        let fill = NSColor(white: lightAppearance ? 0.1 : 1, alpha: 1).cgColor
+        let outline = NSColor(white: lightAppearance ? 1 : 0, alpha: 0.85).cgColor
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for l in ticks { l.backgroundColor = fill; l.borderColor = outline }
+        CATransaction.commit()
+    }
     override func layout() { super.layout(); relayout() }
 
     /// Click and drag on the ticks turns the wheel: (pointer movement in points, phase 0 = down, 1 = move, 2 = up).
@@ -528,23 +635,26 @@ final class DialView: NSView {
 
     /// Moves the wheel to `t` (in activities). A finger turning it sets it directly; otherwise it springs there.
     func set(_ t: CGFloat, animated: Bool) {
-        target = t
-        if !animated || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { position = t; velocity = 0; timer?.invalidate(); timer = nil; relayout(); return }
-        guard timer == nil, abs(position - target) > 0.0008 || abs(velocity) > 0.01 else { return }
-        let dt: CGFloat = 1.0 / 60
-        let tm = Timer(timeInterval: Double(dt), repeats: true) { [weak self] tm in
-            guard let s = self else { tm.invalidate(); return }
-            s.velocity += (-230 * (s.position - s.target) - 25 * s.velocity) * dt        // a soft spring, a touch of overshoot
-            s.position += s.velocity * dt
-            if abs(s.position - s.target) < 0.0008 && abs(s.velocity) < 0.01 { s.position = s.target; s.velocity = 0; tm.invalidate(); s.timer = nil }
+        spring.tgt = t
+        func jump() { driver.stop(); spring.snap(); position = t; relayout() }
+        if !animated || Motion.reduce || isHidden { jump(); return }
+        if driver.running || (abs(position - t) <= 0.0008 && abs(spring.vel) <= 0.01) { return }
+        spring.cur = position
+        let following = driver.start(in: self) { [weak self] dt, _ in
+            guard let s = self else { return true }
+            s.spring.step(dt, SpringSpec.dial.stiffness, SpringSpec.dial.friction)       // a soft spring, a touch of overshoot
+            let done = abs(s.spring.cur - s.spring.tgt) < 0.0008 && abs(s.spring.vel) < 0.01
+            if done { s.spring.snap() }
+            s.position = s.spring.cur
             s.relayout()
+            return done
         }
-        RunLoop.main.add(tm, forMode: .common); timer = tm
+        if !following { jump() }
     }
 
     private func relayout() {
         let body = geometry.body
-        guard body.width > 0 else { return }
+        guard body.width > 0, !isHidden else { return }
         let R = DialView.radius, g = DialView.bulge
         let c = CGPoint(x: body.midX, y: body.minY + (R - g))             // the circle's centre, inside the island
         let thetaMax = acos(1 - g / R)                                      // where the rim comes back up to the island's bottom edge
@@ -559,16 +669,19 @@ final class DialView: NSView {
             let n = CGPoint(x: sin(th), y: -cos(th))                        // outwards from the centre
             let edge = abs(th) / thetaMax                                   // 0 in the middle ... 1 where it tucks in
             let major = ((k % per) + per) % per == 0                        // the wheel goes round: the activities repeat on it
-            let selected = major && abs(CGFloat(k / per) - position) < 0.5
+            // the tick at the middle brightens as it arrives (not all at once half way)
+            let chosen = major ? min(1, max(0, (0.6 - abs(CGFloat(k / per) - position)) / 0.2)) : 0
             let len = (major ? 22 : 12) * (1 - 0.3 * edge)
             let mid = R - 3 + len / 2                                       // a tick starts just inside the rim and points outwards
-            l.backgroundColor = NSColor(white: lightAppearance ? 0.1 : 1, alpha: 1).cgColor
-            l.borderColor = NSColor(white: lightAppearance ? 1 : 0, alpha: 0.85).cgColor
             l.isHidden = false
             l.bounds = CGRect(x: 0, y: 0, width: 4.4, height: len + 2)
+            if abs(lengths[i] - len) > 0.05 {                               // a ready shadow path: no offscreen pass per frame
+                lengths[i] = len
+                l.shadowPath = CGPath(roundedRect: l.bounds, cornerWidth: 2.2, cornerHeight: 2.2, transform: nil)
+            }
             l.position = CGPoint(x: c.x + n.x * mid, y: c.y + n.y * mid)
             l.transform = CATransform3DMakeRotation(atan2(n.y, n.x) + .pi / 2, 0, 0, 1)
-            l.opacity = Float(pow(cos(edge * .pi / 2), 0.8) * (major ? (selected ? 1 : 0.7) : 0.5))
+            l.opacity = Float(pow(cos(edge * .pi / 2), 0.8) * (major ? 0.7 + 0.3 * chosen : 0.5))
         }
         CATransaction.commit()
     }
@@ -604,6 +717,7 @@ func setSymbol(_ b: NSButton, _ name: String, _ pt: CGFloat) {
     if let feedback, feedback.symbolKey == key, feedback.symbolImage != nil, feedback.image === feedback.symbolImage { return }
     let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: pt, weight: .bold))
+    b.layer?.removeAnimation(forKey: "surface")       // a hover fade in flight would cross-fade the two glyphs
     NSAnimationContext.beginGrouping()
     NSAnimationContext.current.allowsImplicitAnimation = false
     CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -632,8 +746,14 @@ final class FeedbackButton: NSButton {
         let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
         addTrackingArea(area); hoverArea = area
     }
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
+    override func mouseEntered(with event: NSEvent) { hovering = true; fadeSurface(0.14); needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; fadeSurface(0.24); needsDisplay = true }
+    /// The hover / press surface appears and goes softly: cross-fades to the next drawing.
+    private func fadeSurface(_ duration: CFTimeInterval) {
+        guard let layer else { return }
+        let t = CATransition(); t.type = .fade; t.duration = duration
+        layer.add(t, forKey: "surface")
+    }
     override func draw(_ dirtyRect: NSRect) {
         if isEnabled && (hovering || isHighlighted) {
             NSColor(white: 1, alpha: isHighlighted ? 0.22 : 0.1).setFill()
@@ -643,8 +763,8 @@ final class FeedbackButton: NSButton {
         drawKeyboardFocusRing(inset: 2, radius: 10)
     }
     override func highlight(_ flag: Bool) {
-        super.highlight(flag); needsDisplay = true
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        super.highlight(flag); fadeSurface(flag ? 0.05 : 0.2); needsDisplay = true
+        guard !Motion.reduce else { return }
         wantsLayer = true
         // A layer-backed view's layer keeps its anchor point at the corner, so a plain scale would shrink towards the corner:
         // scale about the centre by wrapping it in translations. The end state is held (fill) so a long press stays pressed.
@@ -654,9 +774,16 @@ final class FeedbackButton: NSButton {
             t = CATransform3DScale(t, scale, scale, 1)
             return CATransform3DTranslate(t, -c.x, -c.y, 0)
         }
-        let animation = CABasicAnimation(keyPath: "transform")
-        animation.fromValue = NSValue(caTransform3D: about(flag ? 1 : 0.94)); animation.toValue = NSValue(caTransform3D: about(flag ? 0.94 : 1))
-        animation.duration = 0.12
+        // from wherever it is now, so a quick tap never jumps; it dips fast and springs back
+        let from = layer?.presentation()?.transform ?? CATransform3DIdentity
+        let animation: CABasicAnimation
+        if flag {
+            animation = CABasicAnimation(keyPath: "transform")
+            animation.duration = 0.1; animation.timingFunction = Motion.appear
+        } else {
+            animation = Motion.spring("transform", .pop)
+        }
+        animation.fromValue = NSValue(caTransform3D: from); animation.toValue = NSValue(caTransform3D: about(flag ? 0.88 : 1))
         animation.fillMode = .both; animation.isRemovedOnCompletion = false
         layer?.add(animation, forKey: "buttonPress")
     }

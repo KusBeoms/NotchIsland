@@ -454,3 +454,34 @@ assert(noteApp.idleHold != nil)
 noteApp.sensorTouchEnded()
 assert(noteApp.idleHold == nil)
 print("Pasted note checks passed")
+
+// Springs are solved exactly: the motion does not depend on the frame rate, closing never overshoots, opening bounces a little.
+var coarse = SpringV(), smooth = SpringV()
+coarse.tgt = 100; smooth.tgt = 100
+for _ in 0..<15 { coarse.step(1.0 / 30, SpringSpec.open.stiffness, SpringSpec.open.friction) }
+for _ in 0..<60 { smooth.step(1.0 / 120, SpringSpec.open.stiffness, SpringSpec.open.friction) }
+assert(abs(coarse.cur - smooth.cur) < 0.001 && abs(coarse.vel - smooth.vel) < 0.01)
+var closing = SpringV(); closing.jump(100); closing.tgt = 0
+var lowest: CGFloat = 100
+for _ in 0..<240 { closing.step(1.0 / 120, SpringSpec.close.stiffness, SpringSpec.close.friction); lowest = min(lowest, closing.cur) }
+assert(lowest >= -0.0001 && closing.settled)
+var bouncy = SpringV(); bouncy.tgt = 100
+var highest: CGFloat = 0
+for _ in 0..<240 { bouncy.step(1.0 / 120, SpringSpec.open.stiffness, SpringSpec.open.friction); highest = max(highest, bouncy.cur) }
+assert(highest > 100.5 && highest < 105 && bouncy.settled)
+print("Spring checks passed")
+
+// Files: what kind they are decides their tile, and the tag beside the notch.
+func kind(_ path: String, directory: Bool = false) -> FileKind { FileKind.of(URL(fileURLWithPath: path), isDirectory: directory) }
+assert(kind("/x/a.PDF") == .pdf && kind("/x/회의.hwp") == .word && kind("/x/p.jpeg") == .image && kind("/x/m.mov") == .video)
+assert(kind("/x/Calculator.app", directory: true) == .app && kind("/x/프로젝트", directory: true) == .folder)
+assert(kind("/x/old.pages", directory: true) == .word && kind("/x/firmware.bin") == .other)
+assert(FileKind.pdf.tag(for: URL(fileURLWithPath: "/x/a.pdf")) == "PDF" && FileKind.word.tag(for: URL(fileURLWithPath: "/x/a.pages")) == "PAGES")
+assert(FileKind.folder.tag(for: URL(fileURLWithPath: "/x/f")) == "폴더" && FileKind.other.tag(for: URL(fileURLWithPath: "/x/README")) == "파일")
+let tileApp = makeTestApp()
+tileApp.fileAdd([URL(fileURLWithPath: "/tmp/ni-tile-\(getpid()).xlsx")])
+let tileItem = tileApp.slotItem(.file(tileApp.files[0]))!
+tileApp.refreshSlots()
+assert((tileItem.icon as? FilePreviewView)?.kind == .sheet && (tileItem.detail as? NSTextField)?.stringValue == "XLSX")
+tileApp.fileRemove(tileApp.files[0])
+print("File tile checks passed")

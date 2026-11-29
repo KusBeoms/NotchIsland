@@ -34,6 +34,7 @@ extension App {
     /// Finger down: react at once (swell; the trackpad's own click is the only haptic). With something running, a quick tap opens it on release,
     /// and holding opens it after 0.25s without waiting for the release. With nothing running it pops out and back.
     func pressBegan() {
+        defer { wake() }                             // react in this frame, not at the loop's next tick
         if note != nil { dismissNote(); return }     // a click on the note removes it at once
         pressKind = kindAtMouse()
         pressedWhileExpanded = (shape == .expanded)
@@ -67,6 +68,7 @@ extension App {
             s.pressing = false
             s.selected = s.pressKind
             s.pinned = true                          // popped out: stays out until you click elsewhere
+            s.wake()
         }
         RunLoop.main.add(t, forMode: .common)
         longPressTimer = t
@@ -77,6 +79,7 @@ extension App {
     func pressMoved() { if idleHold == nil { cancelPress() } }     // an empty notch has nothing to drag: the hold survives a wobble
 
     func pressEnded(inside: Bool) {
+        defer { wake() }
         longPressTimer?.invalidate(); longPressTimer = nil
         let wasPressing = pressing
         pressing = false

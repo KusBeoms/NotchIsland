@@ -49,7 +49,8 @@ extension App {
     func fileForDrag(_ e: NSEvent) -> URL? {
         if shape == .expanded {
             guard body == .file, case .file(let u)? = cardKind else { return nil }
-            return c.fIcon.frame.union(c.fName.frame).contains(c.convert(e.locationInWindow, from: nil)) ? u : nil
+            guard let card = c.cards[.file] else { return nil }
+            return c.fIcon.frame.union(c.fName.frame).contains(card.convert(e.locationInWindow, from: nil)) ? u : nil
         }
         if case .file(let u)? = kindAtMouse() { return u }
         return nil

@@ -23,11 +23,11 @@ extension App {
     /// Something is visible, moving, pressed or dragged: needs the full frame rate.
     var stepNeedsFullRate: Bool {
         if islandSuppressed { return false }          // hidden: nothing moves on screen
-        // a locked island that rests with nothing playing or counting needs no more than the idle rate
+        // a locked island that rests with nothing playing or counting needs no more than the idle rate (the lyrics move on
+        // their own display link)
         let restingLocked = locked && shape == .expanded && atRest && media?.playing != true && !timer.running
-        let lyricsMoving = lyricsVisible && c.lyricsPane.needsAdvance(at: lyricsPlaybackTime, playing: media?.playing ?? false)
         let restingNote = body == .note && shape == .expanded && atRest
-        return lyricsMoving || (shape != .collapsed && !restingLocked && !restingNote) || !atRest || hudActive || pressing || dragActive || dropping || scrollHolding || alertText != nil || banner != nil
+        return (shape != .collapsed && !restingLocked && !restingNote) || !atRest || hudActive || pressing || dragActive || dropping || scrollHolding || alertText != nil || banner != nil
     }
 
     // MARK: periodic work
@@ -40,16 +40,46 @@ extension App {
     }
 
     /// Asks the window server whether Mission Control is up (see `MissionControlPolling` for when that is worth doing).
+    /// The question is asked off the main thread: it is a round trip to the window server that can take a few frames.
     func checkMissionControl(forced: Bool) {
         let visible = !acts.isEmpty || shape != .collapsed || pinned || locked
         let n = CFAbsoluteTimeGetCurrent()
         guard MissionControlPolling.shouldCheck(islandVisible: visible, missionControlUp: missionControl, sinceLast: n - tMission, forced: forced) else { return }
+        guard !missionControlBusy else { if forced { missionControlRecheck = true }; return }
         tMission = n
-        let mc = App.missionControlUp(on: screen)
-        guard mc != missionControl else { return }
-        missionControl = mc
-        if mc { cancelPress() }                      // a press that began before it must not finish behind it (also stops the long-press timer)
-        refreshUI()
+        missionControlBusy = true
+        let size = screen.frame.size
+        DispatchQueue.global(qos: .userInitiated).async {
+            let up = App.missionControlUp(screen: size)
+            DispatchQueue.main.async { [weak self] in self?.missionControlAnswered(up) }
+        }
+    }
+
+    func missionControlAnswered(_ up: Bool) {
+        missionControlBusy = false
+        if missionControlRecheck { missionControlRecheck = false; checkMissionControl(forced: true) }
+        guard up != missionControl else { return }
+        missionControl = up
+        if up { cancelPress() }                      // a press that began before it must not finish behind it (also stops the long-press timer)
+        refreshUI(); applyShape()
+    }
+
+    /// Something the user did changed what the island should look like: run the loop now instead of at its next tick (the
+    /// resting loop can be 50ms away, which is felt as lag).
+    func wake() { stepTimer?.fireDate = Date() }
+
+    /// The lyrics move with the screen's own refresh (a timer drifts against it and judders). False: nothing to follow.
+    @discardableResult func driveLyrics() -> Bool {
+        if lyricsDriver.running { return true }
+        return lyricsDriver.start(in: c.lyricsPane) { [weak self] _, link in
+            guard let self, self.lyricsVisible else { return true }
+            let playing = self.media?.playing ?? false
+            let lead = max(0, link.targetTimestamp - CACurrentMediaTime())       // draw for the moment the frame is shown
+            let time = self.media?.lyricsPosition(at: Date().addingTimeInterval(lead), seekFraction: self.seekFraction) ?? 0
+            guard self.c.lyricsPane.needsAdvance(at: time, playing: playing) else { return true }
+            self.c.lyricsPane.advance(to: time, frameTime: hardwareSeconds() + lead, playing: playing)
+            return false
+        }
     }
 
     /// Runs `show` now when the user has been idle for a moment and no other alert is on screen, otherwise queues it (see `AlertTiming`).
@@ -144,24 +174,17 @@ extension App {
             alertText = nil
             if selected == nil && banner == nil { pinned = false }
         }
-        if mainP.m.cur > 0.5 || mainP.m.tgt > 0 {             // only the island and the dial take the pointer; the margin is click-through
-            let pf = panel.frame, mp = NSEvent.mouseLocation
-            let bodyR = NSRect(x: pf.minX, y: pf.minY + mainP.m.cur, width: pf.width, height: pf.height - mainP.m.cur)
-            let stripR = NSRect(x: pf.minX, y: pf.minY, width: pf.width, height: mainP.m.cur + 8)
-            let ign = !(bodyR.contains(mp) || stripR.contains(mp) || (scrollHolding && pf.contains(mp)))
-            if panel.ignoresMouseEvents != ign { panel.ignoresMouseEvents = ign }
-        } else if panel.ignoresMouseEvents { panel.ignoresMouseEvents = false }
         if due(&tAppearance, 2) { view.dial.lightAppearance = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua }   // tick colour follows light / dark mode
         trackFileDrag(NSEvent.mouseLocation)
         if due(&tFiles, 5) { fileInfo.removeAll(); c.fileShown = nil }
         if due(&tVolume, 2) { pollVolume() }       // safety net only: volume changes normally arrive as events (watchVolume)
         if lyricsVisible {
             lyrics.refreshIfNeeded()
-            let time = lyricsPlaybackTime
             let playing = media?.playing ?? false
-            if c.lyricsPane.needsAdvance(at: time, playing: playing) {
-                c.lyricsPane.advance(to: time, playing: playing)
-            }   // Keep presentation frames alive until paused motion has settled.
+            // Keep presentation frames coming until paused motion has settled.
+            if c.lyricsPane.needsAdvance(at: lyricsPlaybackTime, playing: playing), !driveLyrics() {
+                c.lyricsPane.advance(to: lyricsPlaybackTime, playing: playing)
+            }
         }
         if due(&tBattery, 5) { pollBattery() }     // safety net; battery changes normally arrive from IOKit (watchBattery)
         // each lookup spawns osascript: poll faster only while a track is playing or the card is open

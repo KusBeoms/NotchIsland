@@ -37,8 +37,18 @@ extension App {
 
     func setText(_ f: NSTextField, _ s: String) { if f.stringValue != s { f.stringValue = s; f.toolTip = s.isEmpty ? nil : s } }
 
+    /// +1: the new card comes from the right (the next one along the dial), -1: from the left, 0: not a switch between cards.
+    private func slideDirection(from old: ActKind?, to new: ActKind?) -> CGFloat {
+        let list = acts
+        guard shownExpanded, shape == .expanded, let old, let new, old != new,
+              let i = list.firstIndex(of: old), let j = list.firstIndex(of: new) else { return 0 }
+        let forward = (j - i + list.count) % list.count
+        return forward <= list.count - forward ? 1 : -1
+    }
+
     func refreshUI() {
         syncActivities()
+        let heroes = heroPlacements()          // where the pictures are before anything changes
         let b = body
         c.body = b
         if !acts.contains(.media) { lyricsRequested = false }      // switching to another activity keeps the lyrics for when the music card returns
@@ -55,10 +65,14 @@ extension App {
         if c.lyricsB.toolTip != lyricsTip { c.lyricsB.toolTip = lyricsTip }
         c.lyricsPane.update(lyrics.state, version: lyrics.version, time: lyricsPlaybackTime, duration: media?.duration, playing: media?.playing ?? false, advance: false)
         c.ending = b == .none && acts.isEmpty
-        c.bandH = (shape == .expanded || (shape == .collapsed && atRest)) ? notchH : compactH
 
-        c.transition(to: String(describing: cardKind) + String(describing: b))
-        populate(c, bn: displayBanner, kind: cardKind)
+        let kind = cardKind
+        c.transition(to: String(describing: kind) + String(describing: b),
+                     track: b == .media ? (media.map { $0.title + "\u{1}" + $0.artist } ?? "") : "",
+                     direction: slideDirection(from: shownKind, to: kind))
+        shownKind = kind; shownExpanded = shape == .expanded
+        populate(c, bn: displayBanner, kind: kind)
+        if shape == .expanded { let s = expandedSize(); c.prepareCard(size: CGSize(width: s.w - 2 * earRadius(s.h), height: s.h)) }
         updateLockBorder()
         if let k = cardKind, let i = acts.firstIndex(of: k) {           // the wheel follows the shown activity (and a finger on it)
             view.dial.count = acts.count
@@ -72,7 +86,16 @@ extension App {
         let dialOn = shape == .expanded && dialShown
         if dialOn != dialWasOn {
             dialWasOn = dialOn
-            NSAnimationContext.runAnimationGroup { ctx in ctx.duration = dialOn ? 0.3 : 0.18; view.dial.animator().alphaValue = dialOn ? 1 : 0 }
+            if dialOn {
+                view.dial.isHidden = false
+                view.dial.fade(to: 1, duration: 0.3, delay: 0.08, timing: Motion.appear)
+            } else {
+                view.dial.fade(to: 0, duration: 0.16, timing: Motion.leave)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                    guard let self, !self.dialWasOn else { return }
+                    self.view.dial.isHidden = true                   // an invisible wheel is not laid out every frame
+                }
+            }
         }
 
         // volume / brightness HUD (the main island only)
@@ -102,9 +125,13 @@ extension App {
 
         refreshSlots()
         let plan = makePlan()
-        if plan != lastPlan { lastPlan = plan; placeSlots(plan) }
+        let replan = plan != lastPlan
+        if replan { lastPlan = plan }
+        updateEdgeWidths(frame(for: shape))            // the slots are placed against these
+        if replan { placeSlots(plan) }
         c.needsLayout = true
         c.applyVisibility(expanded: shape == .expanded)
+        animateHeroes(heroes)
         if panel.isKeyWindow, shape == .expanded,
            !keyboardControls.contains(where: { $0 === panel.firstResponder }) {
             panel.makeFirstResponder(keyboardControls.first ?? view)
@@ -123,8 +150,8 @@ extension App {
             c.tLabel.textColor = accent
         }
         setSymbol(c.pauseB, timer.finished ? "arrow.clockwise" : (timer.running ? "pause.fill" : "play.fill"), 20)
-        c.pauseB.setAccessibilityLabel(timer.finished ? "타이머 다시 시작" : (timer.running ? "타이머 일시정지" : "타이머 계속"))
-        c.pauseB.toolTip = timer.finished ? "타이머 다시 시작" : (timer.running ? "타이머 일시정지" : "타이머 계속")
+        let pauseTip = timer.finished ? "타이머 다시 시작" : (timer.running ? "타이머 일시정지" : "타이머 계속")
+        if c.pauseB.toolTip != pauseTip { c.pauseB.toolTip = pauseTip; c.pauseB.setAccessibilityLabel(pauseTip) }   // re-setting a tooltip rebuilds it
 
         // banner (charging / low battery / AirPods)
         if let bn = bn {
