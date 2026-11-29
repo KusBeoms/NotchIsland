@@ -77,7 +77,7 @@ extension App {
             let what = s.pomodoroPhase != nil ? "포모도로" : "타이머"
             whenQuiet { [weak self] in
                 guard let s = self, s.timer.finished, !s.timer.running else { return false }
-                s.showAlert("\(what)가 끝났습니다", seconds: 4); return true
+                s.showAlert("\(what)가 끝났습니다", seconds: 4, symbol: "timer"); return true
             }
         }
     }

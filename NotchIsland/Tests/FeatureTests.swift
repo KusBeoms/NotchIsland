@@ -548,3 +548,85 @@ for closed in [CGFloat(0), 0.45, 1] {
 }
 assert(PinOutline.pattern(closed: 1)[1].doubleValue == 0)                        // closed: one line
 print("Pin outline checks passed")
+
+// Card layouts: labelled file actions (open is new), the alert's icon and second line, values in numbers, the AirPods
+// percentage inside its ring, a drop zone that marches only while shown, the music times on both sides of the line.
+func showCard(_ app: App, _ kind: Content.Card) {
+    app.applyShape(); app.refreshUI()
+    app.c.cards[kind]!.needsLayout = true; app.c.cards[kind]!.layoutSubtreeIfNeeded()
+}
+func fits(_ label: NSTextField) -> Bool { label.fittingSize.width <= label.frame.width + 0.5 }
+let cardFile = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ni-card-\(getpid()) 회의 기록.pdf")
+try! Data("x".utf8).write(to: cardFile)
+let cardApp = makeTestApp()
+var opened: [URL] = []
+cardApp.openFile = { opened.append($0) }
+cardApp.fileAdd([cardFile]); cardApp.selected = .file(cardFile); cardApp.pinned = true
+showCard(cardApp, .file)
+let fileButtons = [cardApp.c.fOpenB, cardApp.c.fRevealB, cardApp.c.fRemoveB]
+assert(fileButtons.map(\.title) == ["열기", "Finder에서 보기", "빼기"] && fileButtons.allSatisfy(\.isEnabled))
+assert(fileButtons.allSatisfy { $0.attributedTitle.size().width < $0.frame.width && cardApp.c.cards[.file]!.bounds.contains($0.frame) })
+assert(cardApp.c.fOpenB.frame.maxX < cardApp.c.fRevealB.frame.minX && cardApp.c.fRevealB.frame.maxX < cardApp.c.fRemoveB.frame.minX)
+assert(cardApp.c.fIcon.frame.width == 60 && cardApp.c.fIcon.frame.maxY < cardApp.c.fOpenB.frame.minY)
+assert(cardApp.keyboardControls == fileButtons)
+cardApp.openFileTapped()
+assert(opened == [cardFile] && !cardApp.pinned)                                  // opened, and the island gets out of the way
+try! FileManager.default.removeItem(at: cardFile)
+cardApp.applyShape(); cardApp.selected = .file(cardFile); cardApp.pinned = true
+showCard(cardApp, .file)
+assert(!cardApp.c.fOpenB.isEnabled && !cardApp.c.fRevealB.isEnabled && cardApp.c.fRemoveB.isEnabled)
+assert(cardApp.keyboardControls == [cardApp.c.fRemoveB] && cardApp.c.fSub.frame.height > 20)   // the long note takes two lines
+cardApp.openFileTapped()
+assert(opened.count == 1 && cardApp.pinned)                                      // nothing to open: the card stays
+cardApp.removeFileTapped()
+assert(cardApp.files.isEmpty)
+
+let alertCardApp = makeTestApp()
+alertCardApp.showAlert("휴식 5분", symbol: "cup.and.saucer.fill", tint: bannerGreen)
+showCard(alertCardApp, .alert)
+assert(alertCardApp.expandedExtra == 38 && alertCardApp.c.alertSymbol == "cup.and.saucer.fill" && alertCardApp.c.alertIcon.image != nil)
+assert(alertCardApp.c.alertIcon.frame.maxX < alertCardApp.c.alertL.frame.minX && fits(alertCardApp.c.alertL))
+alertCardApp.alertText = nil
+alertCardApp.showAlert("디자인 리뷰가 5분 후에 시작됩니다 · 회의실 3 · 자료를 미리 확인하세요", symbol: "calendar")
+showCard(alertCardApp, .alert)
+assert(alertCardApp.expandedExtra == 56 && alertCardApp.c.alertL.frame.height == 36 && alertCardApp.c.alertSymbol == "calendar")
+alertCardApp.showAlert("다운로드 완료", symbol: "checkmark.circle.fill")
+assert(alertCardApp.alertSymbol == "bell.fill")                                       // merged alerts get the plain bell
+
+let levelApp = makeTestApp()
+levelApp.showHUD(.volume, 0.374, seconds: 5)
+assert(levelApp.c.hValue.stringValue == "37%")
+levelApp.showHUD(.volume, 0.6, muted: true, seconds: 5)
+assert(levelApp.c.hValue.stringValue == "0%")
+levelApp.showHUD(.brightness, 1, seconds: 5)
+showCard(levelApp, .hud)
+assert(levelApp.c.hValue.stringValue == "100%" && fits(levelApp.c.hValue) && levelApp.c.hBar.frame.maxX <= levelApp.c.hValue.frame.minX)
+
+let podsApp = makeTestApp()
+podsApp.showBanner(.airpods(symbol: "airpodspro", level: 100), feedback: false)
+showCard(podsApp, .airpods)
+assert(podsApp.c.aBattery.stringValue == "100%" && !podsApp.c.bRing.isHidden && podsApp.c.bRing.frame.contains(podsApp.c.aBattery.frame))
+assert(fits(podsApp.c.aBattery) && podsApp.c.aTitle.frame.maxX < podsApp.c.bRing.frame.minX)
+podsApp.showBanner(.airpods(symbol: "airpods", level: nil), feedback: false)
+showCard(podsApp, .airpods)
+assert(podsApp.c.bRing.isHidden && podsApp.c.aBattery.stringValue.isEmpty && podsApp.c.aState.stringValue == "연결됨 · 배터리 정보 없음")
+
+let dropApp = makeTestApp()
+dropApp.dragNear = true
+showCard(dropApp, .drop)
+assert(dropApp.body == .drop && dropApp.c.dropZone.isFlowing == !Motion.reduce)
+assert(dropApp.c.dropZone.frame.contains(dropApp.c.dropIcon.frame) && dropApp.c.dropZone.frame.contains(dropApp.c.dropHint.frame))
+dropApp.dragNear = false; dropApp.applyShape(); dropApp.refreshUI()
+assert(!dropApp.c.dropZone.isFlowing)                                            // no animation left running once it is gone
+
+let tuneApp = makeTestApp()
+tuneApp.media = track(); tuneApp.selected = .media; tuneApp.pinned = true
+showCard(tuneApp, .media)
+assert(tuneApp.c.art.frame.width == 56 && tuneApp.c.art.frame.maxY < tuneApp.c.progress.frame.minY + 4)
+assert(tuneApp.c.elapsedL.frame.maxX < tuneApp.c.progress.frame.minX && tuneApp.c.progress.frame.maxX < tuneApp.c.remainL.frame.minX)
+let shortLine = tuneApp.c.progress.frame.width
+var longTrack = track(artist: "long"); longTrack.duration = 3725
+tuneApp.media = longTrack
+showCard(tuneApp, .media)
+assert(fits(tuneApp.c.remainL) && tuneApp.c.remainL.frame.width == tuneApp.c.elapsedL.frame.width && tuneApp.c.progress.frame.width <= shortLine)
+print("Card layout checks passed")

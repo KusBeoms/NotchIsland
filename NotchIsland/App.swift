@@ -153,7 +153,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var airFailures = 0
     var lastAudibleVolume: Float = 0.5
     var alertText: String?
+    var alertSymbol = "bell.fill"                 // the alert card's icon (what the alert is about) and its colour
+    var alertTint = accent
     var alertUntil = Date.distantPast
+    var openFile: (URL) -> Void = { NSWorkspace.shared.open($0) }     // the file card's "open" (tests replace it)
     var tick = 0
     var musicBusy = false
     var ambient = -1.0               // slow average of the light while uncovered: the touch threshold follows it
@@ -314,8 +317,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             v.onPressMoved = { [weak self] in self?.pressMoved() }
             v.onDragFinished = { [weak self] u, taken in if taken { self?.fileRemove(u) } }   // taken out: it leaves the pocket
         }
-        c.fRevealB.target = self; c.fRevealB.action = #selector(revealFileTapped)
-        c.fRemoveB.target = self; c.fRemoveB.action = #selector(removeFileTapped)
+        wire(c.fOpenB, #selector(openFileTapped))
+        wire(c.fRevealB, #selector(revealFileTapped)); wire(c.fRemoveB, #selector(removeFileTapped))
         c.hBar.onChange = { [weak self] v in self?.hudDragged(v) }
         c.progress.onScrub = { [weak self] f, final in self?.scrubbed(f, final: final) }
         view.dial.onDrag = { [weak self] dx, ph in self?.dialDragged(dx, ph) }
@@ -347,7 +350,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         transferMonitor.onChange = { [weak self] in self?.refreshUI(); self?.applyShape() }
         transferMonitor.onFinished = { [weak self] t, ok in
             guard ok, Settings.downloadsEnabled else { return }              // stopped half way: no "done"
-            self?.showAlert("\(TransferRules.completionLabel(t.operation)) · \(t.name)", seconds: 4)
+            self?.showAlert("\(TransferRules.completionLabel(t.operation)) · \(t.name)", seconds: 4, symbol: "checkmark.circle.fill", tint: bannerGreen)
         }
         if demoTransfer { transferMonitor.startDemo() } else { applyTransferSetting() }
         if demoSettings { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.settingsWindow.show() } }

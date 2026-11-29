@@ -205,13 +205,16 @@ final class Content: Flip {
     var rowWidth: CGFloat? { didSet { if rowWidth != oldValue { needsLayout = true } } }
     var bannerSymbol = ""
     var fileShown: URL?
-    static let dimmedAlpha: CGFloat = 0.35                  // a disabled button that is otherwise shown (file gone: Reveal is off)
-    /// Enables / disables "Reveal in Finder" and keeps its dimming in step with the fade logic below, which would otherwise
-    /// overwrite a dim set directly (the next visibility pass fades the alpha back to 1).
-    func setRevealEnabled(_ enabled: Bool) {
-        fRevealB.isEnabled = enabled
-        let key = ObjectIdentifier(fRevealB)
-        if let shown = lastAlpha[key], shown > 0 { let a = enabled ? 1 : Self.dimmedAlpha; lastAlpha[key] = a; fRevealB.fade(to: a, duration: 0) }
+    static let dimmedAlpha: CGFloat = 0.35                  // a disabled button that is otherwise shown (file gone: open / reveal are off)
+    /// Enables / disables "Open" and "Reveal in Finder" and keeps their dimming in step with the fade logic below, which
+    /// would otherwise overwrite a dim set directly (the next visibility pass fades the alpha back to 1).
+    func setFileActionsEnabled(_ enabled: Bool) {
+        if fOpenB.isEnabled != enabled { styleTextButton(fOpenB, primary: enabled) }   // a disabled main action is not lit up
+        for b in [fOpenB, fRevealB] {
+            b.isEnabled = enabled
+            let key = ObjectIdentifier(b)
+            if let shown = lastAlpha[key], shown > 0 { let a = enabled ? 1 : Self.dimmedAlpha; lastAlpha[key] = a; b.fade(to: a, duration: 0) }
+        }
     }
     private var lastVisibilityBody: Body?                 // the body the last `applyVisibility` showed
     private var lastVisibilityLyrics = false
@@ -266,19 +269,33 @@ final class Content: Flip {
     let bRing = RingView()
     let aTitle = makeLabel(14, .semibold, .white)
     let aState = makeLabel(12, .medium, .white)
-    let aBattery = makeLabel(11, .medium, NSColor(white: 1, alpha: 0.6), align: .right)
-    // volume / brightness HUD: icon on the left of the notch, level bar on the right
+    let aBattery = makeLabel(10.5, .semibold, .white, mono: true, align: .center)       // the percentage, inside the ring
+    // volume / brightness HUD: icon on the left, level bar, the value in numbers
     let hIcon = NSImageView()
     let hBar = LevelBar()
+    let hValue = makeLabel(13, .semibold, .white, mono: true, align: .right)
     var hIconName = ""
-    // alert body
-    let alertL = makeLabel(15, .semibold, .white, align: .center)
-    // file body: the file's icon, name and where it lives; buttons to show it in Finder / let it go
+    // alert body: an icon for what it is about, and up to two lines
+    let alertIcon = NSImageView()
+    let alertL: NSTextField = {
+        let l = makeLabel(Content.alertSize, .semibold, .white)
+        l.lineBreakMode = .byWordWrapping; l.maximumNumberOfLines = 2; l.cell?.truncatesLastVisibleLine = true
+        l.lineBreakStrategy = [.hangulWordPriority, .standard]            // Korean words stay whole
+        return l
+    }()
+    var alertSymbol = ""
+    // file body: a large tile, the name and where it lives; open it, show it in Finder, or let it go
     let fIcon = FilePreviewView()
     let fName: NSTextField = { let l = makeLabel(15, .semibold, .white); l.lineBreakMode = .byTruncatingMiddle; return l }()     // keeps the extension visible
-    let fSub = makeLabel(12, .regular, NSColor(white: 1, alpha: Tone.secondary))
-    let fRevealB = makeSymbolButton("magnifyingglass", 15, .white)
-    let fRemoveB = makeSymbolButton("xmark", 14, .white)
+    let fSub: NSTextField = {
+        let l = makeLabel(12, .regular, NSColor(white: 1, alpha: Tone.secondary))
+        l.lineBreakMode = .byWordWrapping; l.maximumNumberOfLines = 2; l.cell?.truncatesLastVisibleLine = true
+        l.lineBreakStrategy = [.hangulWordPriority, .standard]
+        return l
+    }()
+    let fOpenB = makeTextButton("열기", primary: true)
+    let fRevealB = makeTextButton("Finder에서 보기")
+    let fRemoveB = makeTextButton("빼기")
     // info body (see `Body.info`)
     let iIcon = NSImageView()
     let iTitle = makeLabel(15, .semibold, .white)
@@ -287,11 +304,16 @@ final class Content: Flip {
     let iBar = ThinBar()
     var infoShowsBar = false
     var iIconName = ""
+    var infoShape = "" { didSet { if infoShape != oldValue { cards[.info]?.needsLayout = true } } }   // bar / second line or not
     // note body: pasted text (see PasteNote.swift)
     let noteView = NoteView(frame: .zero)
     // drop body: shown while a file is being dragged towards the notch
+    static let dropTint = NSColor(red: 0.45, green: 0.72, blue: 1.0, alpha: 1)
+    let dropZone = DropZoneView(color: Content.dropTint)
     let dropIcon = NSImageView()
-    let dropHint = makeLabel(14, .medium, NSColor(white: 1, alpha: 0.75))
+    let dropHint = makeLabel(14, .medium, NSColor(white: 1, alpha: 0.85))
+    /// The widest time the music card can show ("-61:07"): the progress bar keeps the same length through a whole track.
+    var timeWidth: CGFloat = 36 { didSet { if timeWidth != oldValue { cards[.media]?.needsLayout = true } } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -299,8 +321,8 @@ final class Content: Flip {
         pauseB.layer?.backgroundColor = accent.withAlphaComponent(0.28).cgColor
         cancelB.layer?.backgroundColor = NSColor(white: 1, alpha: 0.2).cgColor
         hIcon.contentTintColor = .white
-        dropIcon.image = NSImage(systemSymbolName: "tray.and.arrow.down.fill", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 26, weight: .semibold))
-        dropIcon.contentTintColor = NSColor(red: 0.45, green: 0.72, blue: 1.0, alpha: 1)
+        dropIcon.image = NSImage(systemSymbolName: "tray.and.arrow.down.fill", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 20, weight: .semibold))
+        dropIcon.contentTintColor = Content.dropTint
         dropHint.stringValue = "여기에 놓으세요"
         activityRow.withDetail = true
         activityRow.isHidden = true
@@ -313,13 +335,13 @@ final class Content: Flip {
         let contents: [Card: [NSView]] = [
             .media: [art, titleL, artistL, bodyEq, progress, elapsedL, remainL, prevB, playB, nextB, lyricsPane, lyricsB],
             .timer: [pauseB, cancelB, tLabel, tTime],
-            .alert: [alertL],
+            .alert: [alertIcon, alertL],
             .airpods: [bAir, bRing, aTitle, aState, aBattery],
-            .hud: [hIcon, hBar],
-            .file: [fIcon, fName, fSub, fRevealB, fRemoveB],
+            .hud: [hIcon, hBar, hValue],
+            .file: [fIcon, fName, fSub, fOpenB, fRevealB, fRemoveB],
             .info: [iIcon, iTitle, iSub, iTrail, iBar],
             .note: [noteView],
-            .drop: [dropIcon, dropHint],
+            .drop: [dropZone, dropIcon, dropHint],
         ]
         for (kind, views) in contents { for v in views { cards[kind]!.addSubview(v) } }
         for v in [bTitle, bPct, bGlyph] { addSubview(v) }
@@ -339,8 +361,8 @@ final class Content: Flip {
     var all: [NSView] {
         [art, titleL, artistL, bodyEq, progress, elapsedL, remainL,
          prevB, playB, nextB, pauseB, cancelB, tLabel, tTime, alertL, bTitle, bPct, bGlyph, bAir, bRing, aTitle, aState, aBattery, hIcon, hBar]
-            + [fIcon, fName, fSub, fRevealB, fRemoveB, lyricsPane, lyricsB, dropIcon, dropHint]
-            + [iIcon, iTitle, iSub, iTrail, iBar, noteView]
+            + [fIcon, fName, fSub, fOpenB, fRevealB, fRemoveB, lyricsPane, lyricsB, dropZone, dropIcon, dropHint]
+            + [iIcon, iTitle, iSub, iTrail, iBar, noteView, alertIcon, hValue]
     }
 
     /// Cover + title + artist: tapping it opens the app that is playing. (In the media card's coordinates.)
@@ -427,16 +449,19 @@ final class Content: Flip {
         lyricsPane.frame = NSRect(x: sideW, y: top, width: max(0, w - sideW), height: paneH)
         let oldArt = art.frame, oldEq = bodyEq.frame
         let sideTop = top + max(0, (paneH - 78) / 2)          // cover (48) + gap (10) + bars (20), centred beside the lyrics
-        art.frame = NSRect(x: pad, y: lyricsVisible ? sideTop : top, width: 48, height: 48)
-        let tx = pad + 48 + 12, tw = max(0, w - tx - pad - 26)
-        titleL.frame = NSRect(x: tx, y: top + 4, width: tw, height: 20)
-        artistL.frame = NSRect(x: tx, y: top + 25, width: tw, height: 18)
+        let cover: CGFloat = 56                               // beside the lyrics it is smaller, so their column stays as wide
+        art.frame = lyricsVisible ? NSRect(x: pad, y: sideTop, width: 48, height: 48) : NSRect(x: pad, y: top, width: cover, height: cover)
+        let tx = pad + cover + 12, tw = max(0, w - tx - pad - 26)
+        titleL.frame = NSRect(x: tx, y: top + 8, width: tw, height: 20)
+        artistL.frame = NSRect(x: tx, y: top + 30, width: tw, height: 18)
         bodyEq.frame = lyricsVisible ? NSRect(x: pad + 14, y: sideTop + 58, width: 20, height: 20)
-                                     : NSRect(x: w - pad - 20, y: top + 6, width: 20, height: 20)
-        progress.frame = NSRect(x: pad, y: top + 50, width: w - 2 * pad, height: 22)      // a taller hit area around the thin line
-        elapsedL.frame = NSRect(x: pad, y: top + 62, width: 60, height: 14)
-        remainL.frame = NSRect(x: w - pad - 60, y: top + 62, width: 60, height: 14)
-        let cy = top + 76
+                                     : NSRect(x: w - pad - 20, y: top + 8, width: 20, height: 20)
+        // elapsed — line — remaining, on one row
+        let t = timeWidth
+        elapsedL.frame = NSRect(x: pad, y: top + 61, width: t, height: 14)
+        remainL.frame = NSRect(x: w - pad - t, y: top + 61, width: t, height: 14)
+        progress.frame = NSRect(x: pad + t + 6, y: top + 58, width: max(0, w - 2 * (pad + t + 6)), height: 20)      // a taller hit area around the thin line
+        let cy = top + 77
         // Keep the original three transport controls centred; lyrics is a small trailing accessory.
         playB.frame = NSRect(x: w / 2 - 25, y: cy, width: 50, height: 40)
         prevB.frame = NSRect(x: w / 2 - 25 - 70, y: cy, width: 50, height: 40)
@@ -455,48 +480,76 @@ final class Content: Flip {
 
     private func arrangeTimer(_ size: CGSize) {
         let w = size.width
-        pauseB.frame = NSRect(x: pad, y: top + 2, width: 44, height: 44)
-        cancelB.frame = NSRect(x: pad + 52, y: top + 2, width: 44, height: 44)
-        tLabel.frame = NSRect(x: w - pad - 150, y: top - 2, width: 150, height: 16)
-        tTime.frame = NSRect(x: w - pad - 158, y: top + 10, width: 158, height: 42)
+        pauseB.frame = NSRect(x: pad, y: top + 3, width: 44, height: 44)
+        cancelB.frame = NSRect(x: pad + 52, y: top + 3, width: 44, height: 44)
+        // the caption and the time are centred on the same line as the buttons
+        tLabel.frame = NSRect(x: w - pad - 150, y: top, width: 150, height: 16)
+        tTime.frame = NSRect(x: w - pad - 158, y: top + 14, width: 158, height: 38)
     }
 
     private func arrangeAirPods(_ size: CGSize) {
-        let w = size.width
-        bAir.frame = NSRect(x: pad, y: top + 9, width: 32, height: 32)
-        aTitle.frame = NSRect(x: pad + 44, y: top + 7, width: max(0, w - pad * 2 - 102), height: 18)
-        aState.frame = NSRect(x: pad + 44, y: top + 29, width: max(0, w - pad * 2 - 102), height: 16)
-        bRing.frame = NSRect(x: w - pad - 28, y: top + 5, width: 28, height: 28)
-        aBattery.frame = NSRect(x: w - pad - 70, y: top + 36, width: 70, height: 16)
+        let w = size.width, ring: CGFloat = 44, mid = top + 28
+        bAir.frame = NSRect(x: pad, y: mid - 16, width: 32, height: 32)
+        bRing.frame = NSRect(x: w - pad - ring, y: mid - ring / 2, width: ring, height: ring)
+        aBattery.frame = NSRect(x: bRing.frame.minX, y: mid - 7, width: ring, height: 14)
+        let right = bRing.isHidden ? w - pad : bRing.frame.minX - 10
+        aTitle.frame = NSRect(x: pad + 44, y: mid - 19, width: max(0, right - pad - 44), height: 18)
+        aState.frame = NSRect(x: pad + 44, y: mid + 3, width: max(0, right - pad - 44), height: 16)
     }
 
     private func arrangeHUD(_ size: CGSize) {
         hIcon.frame = NSRect(x: pad, y: top + 6, width: 24, height: 24)          // below the notch, icon on the left
-        hBar.frame = NSRect(x: pad + 24 + 14, y: top + 7, width: max(0, size.width - pad - 24 - 14 - pad), height: 22)
+        let vw: CGFloat = 46, bx = pad + 24 + 12                                  // room for "100%"
+        hBar.frame = NSRect(x: bx, y: top + 7, width: max(0, size.width - bx - pad - vw - 4), height: 22)
+        hValue.frame = NSRect(x: size.width - pad - vw + 2, y: top + 10, width: vw, height: 17)
     }
 
+    // MARK: alert text
+
+    static let alertSize: CGFloat = 14
+    /// The alert's text column beside its icon (fits the narrowest card the alert gets).
+    static let alertTextWidth: CGFloat = expandedCardWidth - 2 * 18 - 2 * 16 - 28
+    /// How wide the text is on one line, the label's own padding included.
+    static func alertLineWidth(_ s: String) -> CGFloat {
+        ceil((s as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: alertSize, weight: .semibold)]).width) + 4
+    }
+    static func alertNeedsTwoLines(_ s: String) -> Bool { alertLineWidth(s) > alertTextWidth }
+
     private func arrangeAlert(_ size: CGSize) {
-        alertL.frame = NSRect(x: pad, y: notchH + 6, width: size.width - 2 * pad, height: 22)
+        let cy = (notchH + (size.height - notchH) / 2 - 2).rounded()      // middle of the part below the notch, off the round bottom
+        let two = Content.alertNeedsTwoLines(alertL.stringValue)
+        let tw = two ? Content.alertTextWidth : Content.alertLineWidth(alertL.stringValue)
+        let x = ((size.width - 28 - tw) / 2).rounded()                    // the icon and the words are centred together
+        alertIcon.frame = NSRect(x: x, y: cy - 10, width: 20, height: 20)
+        alertL.frame = NSRect(x: x + 28, y: cy - (two ? 18 : 9), width: tw, height: two ? 36 : 19)
     }
 
     private func arrangeFile(_ size: CGSize) {
-        let w = size.width
-        fIcon.frame = NSRect(x: pad, y: top, width: 48, height: 48)
-        let fx = pad + 48 + 12, fw = max(0, w - fx - pad)
-        fName.frame = NSRect(x: fx, y: top + 4, width: fw, height: 20)
-        fSub.frame = NSRect(x: fx, y: top + 25, width: fw, height: 16)
-        fRevealB.frame = NSRect(x: w - pad - 88, y: top + 52, width: 40, height: 40)
-        fRemoveB.frame = NSRect(x: w - pad - 40, y: top + 52, width: 40, height: 40)
+        let w = size.width, tile: CGFloat = 60
+        fIcon.frame = NSRect(x: pad, y: top, width: tile, height: tile)
+        let fx = pad + tile + 12, fw = max(0, w - fx - pad)
+        let two = fSub.attributedStringValue.size().width + 4 > fw        // a long note ("can't reach the file") takes two lines
+        fName.frame = NSRect(x: fx, y: top + (two ? 4 : 11), width: fw, height: 20)
+        fSub.frame = NSRect(x: fx, y: top + (two ? 25 : 33), width: fw, height: two ? 32 : 16)
+        // along the bottom: open (the main action), show in Finder, let go
+        let by = top + tile + 10, gap: CGFloat = 8
+        fOpenB.frame = NSRect(x: pad, y: by, width: 72, height: 30)
+        fRemoveB.frame = NSRect(x: w - pad - 60, y: by, width: 60, height: 30)
+        let rx = fOpenB.frame.maxX + gap
+        fRevealB.frame = NSRect(x: rx, y: by, width: max(0, fRemoveB.frame.minX - gap - rx), height: 30)
     }
 
     private func arrangeInfo(_ size: CGSize) {
         let w = size.width
         // the value sits on the title's line, so the second line can use the whole width
         let trailW: CGFloat = 72, ix = pad + 32 + 12
-        iIcon.frame = NSRect(x: pad, y: top + 2, width: 32, height: 32)
-        iTitle.frame = NSRect(x: ix, y: top + 1, width: max(0, w - ix - pad - trailW - 4), height: 20)
-        iSub.frame = NSRect(x: ix, y: top + 22, width: max(0, w - ix - pad), height: 16)
-        iTrail.frame = NSRect(x: w - pad - trailW, y: top, width: trailW, height: 22)
+        // without a bar the block sits in the middle of the card; without a second line the title is centred on the icon
+        let y = infoShowsBar ? top : top + max(0, ((size.height - top - 8 - 37) / 2).rounded())
+        let single = iSub.stringValue.isEmpty
+        iIcon.frame = NSRect(x: pad, y: y + 3, width: 32, height: 32)
+        iTitle.frame = NSRect(x: ix, y: y + (single ? 9 : 1), width: max(0, w - ix - pad - trailW - 4), height: 20)
+        iSub.frame = NSRect(x: ix, y: y + 22, width: max(0, w - ix - pad), height: 16)
+        iTrail.frame = NSRect(x: w - pad - trailW, y: y + (single ? 8 : 0), width: trailW, height: 22)
         iBar.frame = NSRect(x: pad, y: top + 46, width: max(0, w - 2 * pad), height: 6)
     }
 
@@ -505,8 +558,11 @@ final class Content: Flip {
     }
 
     private func arrangeDrop(_ size: CGSize) {
-        dropIcon.frame = NSRect(x: pad, y: top + 6, width: 36, height: 36)
-        dropHint.frame = NSRect(x: pad + 46, y: top + 14, width: max(0, size.width - pad * 2 - 46), height: 20)
+        dropZone.frame = NSRect(x: 12, y: top, width: max(0, size.width - 24), height: max(0, size.height - top - 10))
+        let mid = dropZone.frame.midY, tw = ceil(dropHint.fittingSize.width)
+        let x = ((size.width - 28 - 8 - tw) / 2).rounded()
+        dropIcon.frame = NSRect(x: x, y: mid - 14, width: 28, height: 28)
+        dropHint.frame = NSRect(x: x + 36, y: mid - 10, width: tw, height: 20)
     }
 
     // MARK: visibility
@@ -525,17 +581,17 @@ final class Content: Flip {
             (prevB, card), (playB, card), (nextB, card),
             (pauseB, expanded && b == .timer), (cancelB, expanded && b == .timer),
             (tLabel, expanded && b == .timer), (tTime, expanded && b == .timer),
-            (alertL, expanded && b == .alert),
+            (alertIcon, expanded && b == .alert), (alertL, expanded && b == .alert),
             (bTitle, expanded && b == .banner && !bannerIsAir), (bPct, expanded && b == .banner && !bannerIsAir),
             (bGlyph, expanded && b == .banner && !bannerIsAir),
             (bAir, expanded && b == .banner && bannerIsAir), (bRing, expanded && b == .banner && bannerIsAir),
             (aTitle, expanded && b == .banner && bannerIsAir),
             (aState, expanded && b == .banner && bannerIsAir),
             (aBattery, expanded && b == .banner && bannerIsAir),
-            (hIcon, expanded && b == .hud), (hBar, expanded && b == .hud),
+            (hIcon, expanded && b == .hud), (hBar, expanded && b == .hud), (hValue, expanded && b == .hud),
             (fIcon, expanded && b == .file), (fName, expanded && b == .file), (fSub, expanded && b == .file),
-            (fRevealB, expanded && b == .file), (fRemoveB, expanded && b == .file),
-            (dropIcon, expanded && b == .drop), (dropHint, expanded && b == .drop),
+            (fOpenB, expanded && b == .file), (fRevealB, expanded && b == .file), (fRemoveB, expanded && b == .file),
+            (dropZone, expanded && b == .drop), (dropIcon, expanded && b == .drop), (dropHint, expanded && b == .drop),
             (iIcon, expanded && b == .info), (iTitle, expanded && b == .info), (iSub, expanded && b == .info),
             (iTrail, expanded && b == .info), (iBar, expanded && b == .info && infoShowsBar),
             (noteView, expanded && b == .note),
@@ -546,7 +602,8 @@ final class Content: Flip {
         let reduce = Motion.reduce
         var arriving = Set<ObjectIdentifier>(), leaving: [NSView] = []
         for (v, on) in want {
-            let a: CGFloat = on ? (v === fRevealB && !fRevealB.isEnabled ? Self.dimmedAlpha : 1) : 0
+            let dimmed = (v === fOpenB || v === fRevealB) && (v as? NSControl)?.isEnabled == false
+            let a: CGFloat = on ? (dimmed ? Self.dimmedAlpha : 1) : 0
             let key = ObjectIdentifier(v)
             let previous = lastAlpha[key]
             if previous == a { continue }
@@ -562,6 +619,7 @@ final class Content: Flip {
         if arriving.contains(ObjectIdentifier(bGlyph)) { bGlyph.replay() }       // the charge pours in
         if arriving.contains(ObjectIdentifier(bRing)) { bRing.replay() }
         showCards(with: want.filter { $0.1 }.map { $0.0 })
+        dropZone.setFlowing(expanded && b == .drop)             // marches only while a drop is on offer
         playChange(want: want, arriving: arriving, leaving: leaving, swapping: swapping)
     }
 
@@ -582,7 +640,7 @@ final class Content: Flip {
     private func playChange(want: [(NSView, Bool)], arriving: Set<ObjectIdentifier>, leaving: [NSView], swapping: Bool) {
         guard let change else { return }
         self.change = nil
-        let moving: [NSView] = change.card ? [art, titleL, artistL, fIcon, fName, fSub, tTime, tLabel, iIcon, iTitle, iSub, iTrail, alertL] : [titleL, artistL]
+        let moving: [NSView] = change.card ? [art, titleL, artistL, fIcon, fName, fSub, tTime, tLabel, iIcon, iTitle, iSub, iTrail, alertIcon, alertL] : [titleL, artistL]
         let on = Set(want.filter { $0.1 }.map { ObjectIdentifier($0.0) })
         let dx = change.direction * 28
         for v in moving where on.contains(ObjectIdentifier(v)) {

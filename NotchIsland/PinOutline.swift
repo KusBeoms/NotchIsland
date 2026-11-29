@@ -26,8 +26,9 @@ final class PinOutline {
     private var geometry: LockBorderGeometry?
     private var generation = 0                     // a newer change cancels what an older one meant to do later
 
-    private static let period: CGFloat = 14, dash: CGFloat = 6    // dash + gap is always one period, so the flow keeps its pace
-    private static let flowPeriod: CFTimeInterval = 0.4           // one period in 0.4s: 35pt a second, rightwards
+    static let period: CGFloat = 14                               // dash + gap is always one period, so the flow keeps its pace
+    private static let dash: CGFloat = 6
+    static let flowPeriod: CFTimeInterval = 0.4                   // one period in 0.4s: 35pt a second, rightwards
     private static let width: CGFloat = 4                          // half of it shows beside the island (the rest is under it)
 
     /// The dash pattern `closed` of the way from separate dashes (0) to one line (1).

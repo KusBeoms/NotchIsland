@@ -46,7 +46,10 @@ extension App {
     }
 
     @objc func menuCheckUpdate() {
-        guard updatesAllowed else { showAlert("이 실행에서는 업데이트를 확인하지 않습니다", seconds: 3); return }
+        guard updatesAllowed else {
+            showAlert("이 실행에서는 업데이트를 확인하지 않습니다", seconds: 3, symbol: "info.circle.fill", tint: NSColor(white: 1, alpha: 0.8))
+            return
+        }
         updater.check(manual: true)
     }
 
@@ -66,11 +69,12 @@ extension App {
 
     func announceCheckResult(_ state: Updater.State) {
         switch state {
-        case .upToDate: showAlert("최신 버전입니다 (v\(updater.currentVersion))", seconds: 3)
+        case .upToDate: showAlert("최신 버전입니다 (v\(updater.currentVersion))", seconds: 3, symbol: "checkmark.circle.fill", tint: bannerGreen)
         case .ready(let v):
-            showAlert(updater.autoApply ? "v\(v) 준비됨 · 앱이 쉴 때 자동으로 다시 시작합니다" : "v\(v) 준비됨 · 메뉴에서 다시 시작하세요", seconds: 4)
-        case .available(let v): showAlert("새 버전 v\(v)이 있습니다 · 메뉴에서 받을 수 있습니다", seconds: 4)
-        case .failed(let message): showAlert("업데이트 확인 실패 · \(message)", seconds: 4)
+            showAlert(updater.autoApply ? "v\(v) 준비됨 · 앱이 쉴 때 자동으로 다시 시작합니다" : "v\(v) 준비됨 · 메뉴에서 다시 시작하세요", seconds: 4,
+                      symbol: "arrow.down.circle.fill", tint: transferTint)
+        case .available(let v): showAlert("새 버전 v\(v)이 있습니다 · 메뉴에서 받을 수 있습니다", seconds: 4, symbol: "arrow.down.circle.fill", tint: transferTint)
+        case .failed(let message): showAlert("업데이트 확인 실패 · \(message)", seconds: 4, symbol: "exclamationmark.triangle.fill")
         case .idle, .checking, .downloading: break
         }
     }
@@ -83,7 +87,7 @@ extension App {
         guard updatesAllowed, let previous, UpdateRules.isNewer(updater.currentVersion, than: previous) else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard let self else { return }
-            self.showAlert("NotchIsland v\(self.updater.currentVersion)로 업데이트되었습니다", seconds: 4)
+            self.showAlert("NotchIsland v\(self.updater.currentVersion)로 업데이트되었습니다", seconds: 4, symbol: "checkmark.circle.fill", tint: bannerGreen)
         }
     }
 }

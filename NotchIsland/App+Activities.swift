@@ -201,8 +201,9 @@ extension App {
     func expandedExtraFor(_ b: Body) -> CGFloat {
         switch b {
         case .media:  return 122
-        case .file: return 104
+        case .file: return 114
         case .drop: return 62
+        case .alert: return Content.alertNeedsTwoLines(alertText ?? "") ? 56 : 38
         case .timer:  return 62
         case .info:   return 66
         case .banner, .hud: return 0

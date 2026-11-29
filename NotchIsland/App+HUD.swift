@@ -133,10 +133,12 @@ extension App {
         wake()
     }
 
-    func showAlert(_ text: String, seconds: TimeInterval = 3.5) {
+    /// `symbol` / `tint`: the icon beside the words (what the alert is about). Merged alerts get the plain bell.
+    func showAlert(_ text: String, seconds: TimeInterval = 3.5, symbol: String = "bell.fill", tint: NSColor = accent) {
         guard !islandSuppressed else { return }      // nobody sees the island while the screen is mirrored or locked; sounds are unaffected
-        if let cur = alertText, Date() < alertUntil, cur != text { alertText = cur + "  ·  " + text }   // merge simultaneous alerts
-        else { alertText = text }
+        if let cur = alertText, Date() < alertUntil, cur != text {            // merge simultaneous alerts
+            alertText = cur + "  ·  " + text; alertSymbol = "bell.fill"; alertTint = accent
+        } else { alertText = text; alertSymbol = symbol; alertTint = tint }
         alertUntil = Date().addingTimeInterval(seconds)
         pinned = true                                // alerts open it and it stays until an outside click
         haptic(.levelChange)

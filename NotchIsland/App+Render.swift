@@ -116,12 +116,21 @@ extension App {
             }
             c.hBar.setAccessibilityLabel(hudKind == .volume ? "볼륨" : "밝기")
             c.hBar.set(level, animated: true)
+            setText(c.hValue, "\(Int((min(max(level, 0), 1) * 100).rounded()))%")
         }
 
         if let note { c.noteView.text = note }       // kept after dismissal so it can fade out
 
-        // alert
-        setText(c.alertL, alertText ?? "")
+        // alert (the words are kept after it ends so they can fade out)
+        if let alertText {
+            if alertSymbol != c.alertSymbol {
+                c.alertSymbol = alertSymbol
+                c.alertIcon.image = NSImage(systemSymbolName: alertSymbol, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 16, weight: .semibold))
+            }
+            c.alertIcon.contentTintColor = alertTint
+            if c.alertL.stringValue != alertText { setText(c.alertL, alertText); c.cards[.alert]?.needsLayout = true }
+        }
 
         refreshSlots()
         let plan = makePlan()
@@ -170,11 +179,12 @@ extension App {
                     c.bAir.contentTintColor = .white
                 }
                 setText(c.aTitle, name)
-                setText(c.aState, connected ? "연결됨" : "연결 해제됨")
+                setText(c.aState, !connected ? "연결 해제됨" : level == nil ? "연결됨 · 배터리 정보 없음" : "연결됨")
                 c.aState.textColor = connected ? bannerGreen : NSColor(white: 1, alpha: 0.6)
-                setText(c.aBattery, connected ? level.map { "\($0)%" } ?? "배터리 정보 없음" : "")
+                setText(c.aBattery, connected ? level.map { "\($0)%" } ?? "" : "")      // inside the ring
                 c.bRing.fraction = CGFloat(level ?? 0) / 100
-                c.bRing.isHidden = !connected || level == nil
+                let noRing = !connected || level == nil
+                if c.bRing.isHidden != noRing { c.bRing.isHidden = noRing; c.cards[.airpods]?.needsLayout = true }   // the name gets the room
             }
         }
 
@@ -184,7 +194,8 @@ extension App {
             c.fIcon.setFile(u)
             setText(c.fName, u.lastPathComponent)
             setText(c.fSub, fileSubtitle(u))
-            c.setRevealEnabled(FileManager.default.fileExists(atPath: u.path))
+            c.setFileActionsEnabled(FileManager.default.fileExists(atPath: u.path))
+            c.cards[.file]?.needsLayout = true          // one line or two under the name
         }
 
         // info card (microphone / camera, ...)
@@ -198,6 +209,7 @@ extension App {
             setText(c.iTitle, card.title); setText(c.iSub, card.sub); setText(c.iTrail, card.trail)
             c.iTrail.textColor = card.tint
             c.infoShowsBar = card.showsBar
+            c.infoShape = "\(card.showsBar)\(card.sub.isEmpty)"
             c.iBar.color = card.tint
             c.iBar.fraction = card.fraction
         }
@@ -212,6 +224,9 @@ extension App {
             let e = seekFraction.map { Double($0) * m.duration } ?? m.elapsedNow
             setText(c.elapsedL, mmss(e))
             setText(c.remainL, m.duration > 0 ? "-" + mmss(m.duration - e) : "")
+            // both sides as wide as the track's longest time, so the line does not change length as the digits do
+            let widest = "-" + mmss(m.duration > 0 ? m.duration : e)
+            c.timeWidth = ceil((widest as NSString).size(withAttributes: [.font: c.elapsedL.font ?? .systemFont(ofSize: 11)]).width) + 4
             c.progress.fraction = m.duration > 0 ? CGFloat(e / m.duration) : 0
             c.progress.isHidden = m.duration <= 0
             setSymbol(c.playB, m.playing ? "pause.fill" : "play.fill", 30)

@@ -12,7 +12,7 @@ extension App {
         switch body {
         case .media: controls = [c.prevB, c.playB, c.nextB, c.lyricsB, c.progress]
         case .timer: controls = [c.pauseB, c.cancelB]
-        case .file: controls = [c.fRevealB, c.fRemoveB]
+        case .file: controls = [c.fOpenB, c.fRevealB, c.fRemoveB]
         case .hud: controls = [c.hBar]
         default: controls = []
         }

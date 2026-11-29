@@ -206,7 +206,9 @@ extension App {
                 beep()
                 whenQuiet { [weak self] in
                     guard let s = self, s.timer.running, s.timer.pomodoro == phase else { return false }     // the set moved on or was stopped
-                    s.showAlert(phase.announcement, seconds: 4); return true
+                    let work = phase.phase == .work
+                    s.showAlert(phase.announcement, seconds: 4, symbol: work ? "brain.head.profile" : "cup.and.saucer.fill",
+                                tint: work ? accent : bannerGreen); return true
                 }
                 refreshUI()
             } else {

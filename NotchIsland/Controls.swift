@@ -731,6 +731,85 @@ func makeSymbolButton(_ name: String, _ pt: CGFloat, _ tint: NSColor) -> NSButto
     return b
 }
 
+/// A capsule button with words (30pt tall). `primary`: the main action, light with dark words.
+func makeTextButton(_ title: String, primary: Bool = false) -> NSButton {
+    let b = FeedbackButton()
+    b.isBordered = false
+    b.imagePosition = .noImage
+    b.capsule = true
+    b.title = title
+    b.wantsLayer = true
+    b.layer?.cornerRadius = 15
+    styleTextButton(b, primary: primary)
+    return b
+}
+
+func styleTextButton(_ b: NSButton, primary: Bool) {
+    (b as? FeedbackButton)?.shade = primary ? .black : .white
+    b.attributedTitle = NSAttributedString(string: b.title, attributes: [
+        .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
+        .foregroundColor: primary ? NSColor.black : NSColor.white])
+    b.layer?.backgroundColor = NSColor(white: 1, alpha: primary ? 0.92 : 0.16).cgColor
+}
+
+/// Where a dragged file lands: dashes in the pin outline's rhythm round a faint patch, flowing left to right (over the
+/// top and under the bottom alike) while it is on offer.
+final class DropZoneView: NSView {
+    private static let radius: CGFloat = 14
+    private let line = CAShapeLayer()
+    init(color: NSColor) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = color.withAlphaComponent(0.1).cgColor
+        layer?.cornerRadius = Self.radius
+        line.fillColor = nil; line.strokeColor = color.cgColor; line.lineWidth = 2
+        line.lineDashPattern = PinOutline.pattern(closed: 0)
+        layer?.addSublayer(line)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        if changed { needsLayout = true }
+    }
+    override func layout() {
+        super.layout()
+        let r = bounds.insetBy(dx: 1, dy: 1)
+        guard r.width > 0, r.height > 0 else { return }
+        let rad = min(Self.radius - 1, r.height / 2)
+        let path = CGMutablePath()
+        for edge in [r.maxY, r.minY] {          // over the top, then under the bottom: both from the left middle to the right middle
+            path.move(to: CGPoint(x: r.minX, y: r.midY))
+            path.addArc(tangent1End: CGPoint(x: r.minX, y: edge), tangent2End: CGPoint(x: r.maxX, y: edge), radius: rad)
+            path.addArc(tangent1End: CGPoint(x: r.maxX, y: edge), tangent2End: CGPoint(x: r.maxX, y: r.midY), radius: rad)
+            path.addLine(to: CGPoint(x: r.maxX, y: r.midY))
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        line.frame = bounds; line.path = path
+        CATransaction.commit()
+    }
+    var isFlowing: Bool { line.animation(forKey: "flow") != nil }
+    /// The dashes march only while the zone is shown (stopping leaves them where they are; never under Reduce Motion).
+    func setFlowing(_ on: Bool) {
+        if on && !Motion.reduce {
+            guard !isFlowing else { return }
+            let a = CABasicAnimation(keyPath: "lineDashPhase")      // a falling phase moves the dashes towards the path's end
+            a.fromValue = line.lineDashPhase; a.toValue = line.lineDashPhase - PinOutline.period
+            a.duration = PinOutline.flowPeriod; a.repeatCount = .infinity
+            a.isRemovedOnCompletion = false
+            a.preferredFrameRateRange = ambientFrameRate
+            line.add(a, forKey: "flow")
+        } else if isFlowing {
+            let phase = line.presentation()?.lineDashPhase ?? line.lineDashPhase
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            line.lineDashPhase = phase
+            CATransaction.commit()
+            line.removeAnimation(forKey: "flow")
+        }
+    }
+}
+
 /// Swaps the glyph in one step: no cross-fade, and no stale glyph left behind in the layer (play drawn over pause).
 func setSymbol(_ b: NSButton, _ name: String, _ pt: CGFloat) {
     let key = "\(name)@\(pt)"
@@ -759,6 +838,12 @@ final class FeedbackButton: NSButton {
     fileprivate weak var symbolImage: NSImage?
     private var hoverArea: NSTrackingArea?
     private var hovering = false
+    /// A button with words is a capsule that is filled all the time: its hover / press shade takes the same shape.
+    var capsule = false
+    var shade: NSColor = .white                  // what that shade is made of (black on a light capsule)
+    // a disabled capsule keeps the click: passed on, it would count as a tap on the card and close the island
+    override func mouseDown(with event: NSEvent) { if isEnabled || !capsule { super.mouseDown(with: event) } }
+    override func mouseUp(with event: NSEvent) { if isEnabled || !capsule { super.mouseUp(with: event) } }
     override var acceptsFirstResponder: Bool { isEnabled }
     override func becomeFirstResponder() -> Bool { needsDisplay = true; return true }
     override func resignFirstResponder() -> Bool { needsDisplay = true; return true }
@@ -778,11 +863,17 @@ final class FeedbackButton: NSButton {
     }
     override func draw(_ dirtyRect: NSRect) {
         if isEnabled && (hovering || isHighlighted) {
-            NSColor(white: 1, alpha: isHighlighted ? 0.22 : 0.1).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 10, yRadius: 10).fill()
+            shade.withAlphaComponent(isHighlighted ? 0.22 : 0.1).setFill()
+            let inset: CGFloat = capsule ? 0 : 2, r = capsule ? bounds.height / 2 : 10
+            NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), xRadius: r, yRadius: r).fill()
         }
-        super.draw(dirtyRect)
-        drawKeyboardFocusRing(inset: 2, radius: 10)
+        if capsule {            // the words as given: the cell would grey a disabled title on top of our own dimming
+            let size = attributedTitle.size()
+            attributedTitle.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
+        } else {
+            super.draw(dirtyRect)
+        }
+        drawKeyboardFocusRing(inset: capsule ? 1 : 2, radius: capsule ? bounds.height / 2 - 1 : 10)
     }
     override func highlight(_ flag: Bool) {
         super.highlight(flag); fadeSurface(flag ? 0.05 : 0.2); needsDisplay = true

@@ -107,7 +107,7 @@ extension App {
             selected = nil
             releaseKeyboardFocus()
         } else if let kind = acts.first { selected = kind; pinned = true }
-        else { showAlert("실행 중인 활동이 없습니다", seconds: 4) }
+        else { showAlert("실행 중인 활동이 없습니다", seconds: 4, symbol: "info.circle.fill", tint: NSColor(white: 1, alpha: 0.8)) }
         refreshUI(); applyShape()
         if pinned { focusIsland() }
     }

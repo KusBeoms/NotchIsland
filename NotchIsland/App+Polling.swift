@@ -49,7 +49,7 @@ extension App {
             let id = e.id
             whenQuiet { [weak self] in                 // the wording ("in 5 minutes") is made when it is shown, from the event as it is then
                 guard let s = self, let e = s.featuredEvent, e.id == id, CalendarRules.alertStillUseful(e, now: Date()) else { return false }
-                s.showAlert(CalendarRules.alertText(e, now: Date()), seconds: 5); return true
+                s.showAlert(CalendarRules.alertText(e, now: Date()), seconds: 5, symbol: "calendar", tint: s.calendarTint); return true
             }
         }
         // an idle, empty island does not redraw by itself: refresh when the activity appears or disappears

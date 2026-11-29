@@ -33,6 +33,17 @@ extension App {
         let paths = demoShelf ?? UserDefaults.standard.stringArray(forKey: "pocketFiles") ?? []
         files = paths.map { URL(fileURLWithPath: $0) }
     }
+    /// Opens the shown file with its app, then gets out of the way (like opening the music app from the cover).
+    @objc func openFileTapped() {
+        guard case .file(let u)? = cardKind else { return }
+        guard FileManager.default.fileExists(atPath: u.path) else {       // gone since the card was filled: show that instead
+            fileInfo.removeValue(forKey: u); c.fileShown = nil; refreshUI()
+            return
+        }
+        openFile(u)
+        dismissIsland()
+        refreshUI(); applyShape()
+    }
     @objc func revealFileTapped() { if case .file(let u)? = cardKind { NSWorkspace.shared.activateFileViewerSelecting([u]) } }
     @objc func removeFileTapped() { if case .file(let u)? = cardKind { fileRemove(u); pinned = false } }
 
