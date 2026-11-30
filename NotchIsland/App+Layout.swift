@@ -24,7 +24,17 @@ extension App {
 
     func makePlan() -> Plan {
         let a = acts
-        if shape == .expanded { return Plan() }        // an open card: the others stand on the dial below, not beside the notch
+        if shape == .expanded {
+            // an expanded card keeps the other activities as small icons beside the notch
+            // only the tall cards have room beside the notch; one-line banners (charging, AirPods...) fill the whole band
+            guard !hudActive, banner == nil, alertText == nil, let ck = cardKind, body == .media || body == .timer || body == .file || body == .info else { return Plan() }
+            let others = a.filter { $0 != ck }
+            switch others.count {
+            case 0:  return Plan()
+            case 1:  return Plan(left: others[0], right: others[0], rightDetail: true)
+            default: return Plan(left: others[0], right: others[1])
+            }
+        }
         switch a.count {
         case 0:  return Plan()
         case 1:  return Plan(left: a[0], right: a[0], rightDetail: true)

@@ -113,7 +113,7 @@ extension App {
 
     /// The dial is shown along the bottom of an open activity card when there is more than one activity to choose from.
     var dialShown: Bool { !hudActive && !dropping && note == nil && banner == nil && alertText == nil && acts.count >= 2 && cardKind != nil }
-    var dialMargin: CGFloat { (shape == .expanded && dialShown) ? 76 : 0 }       // room under the island for the dial's icons and name
+    var dialMargin: CGFloat { (shape == .expanded && dialShown) ? 62 : 0 }       // room under the island for the dial's ticks
     var scrollHolding: Bool { dialShown && shape == .expanded && Date().timeIntervalSince(lastScrollAt) < 1.0 }
 
     /// Two fingers sideways over the dial turn the wheel: it follows the fingers (and keeps going when they flick it), every tick
@@ -144,41 +144,6 @@ extension App {
         dialSettle?.invalidate()
         let t = Timer(timeInterval: 0.14, repeats: false) { [weak self] _ in self?.settleDial() }   // no more events (or momentum): settle
         RunLoop.main.add(t, forMode: .common); dialSettle = t
-    }
-
-    /// What stands for an activity on the dial.
-    func dialItem(_ k: ActKind) -> DialView.Item {
-        var symbol = "circle", tint = NSColor.white, label = ""
-        var photo: NSImage?
-        switch k {
-        case .media: symbol = "music.note"; tint = artColor; label = "음악"; photo = artwork
-        case .timer:
-            symbol = timer.pomodoro != nil ? "brain.head.profile" : (timer.mode == .countdown ? "hourglass" : "stopwatch")
-            tint = accent; label = timer.pomodoro != nil ? "포모도로" : "타이머"
-        case .calendar: symbol = "calendar"; tint = calendarTint; label = "일정"
-        case .privacy: symbol = privacySymbol; tint = privacyColor; label = privacy.camera ? "카메라" : "마이크"
-        case .transfer: symbol = "arrow.down"; tint = transferTint; label = "다운로드"
-        case .file(let u):
-            let kind = FileKind.of(u, isDirectory: FileLookup.shared.facts(u).isDirectory)
-            symbol = kind.symbol; tint = kind.usesSystemIcon ? .white : kind.colors.0
-            label = files.count > 1 ? "보관함 \(files.count)" : "파일"
-        case .charging: symbol = "bolt.fill"; tint = bannerGreen; label = "충전"
-        case .lowBattery: symbol = "battery.25percent"; tint = bannerRed; label = "배터리"
-        case .airpods: symbol = airInfo?.symbol ?? "airpods"; label = "AirPods"
-        }
-        let key = "\(symbol)|\(label)|\(tint)|\(photo.map { "\(ObjectIdentifier($0))" } ?? "")"
-        return DialView.Item(key: key, symbol: symbol, tint: tint, label: label, photo: photo)
-    }
-
-    /// A tap on an activity's icon on the dial: go straight to it.
-    func dialTapped(_ index: Int) {
-        let a = acts
-        guard shape == .expanded, dialShown, a.indices.contains(index) else { return }
-        dialSettle?.invalidate()
-        lastScrollAt = .distantPast                        // the wheel turns to what is shown, the short way round
-        selected = a[index]; pinned = true
-        haptic(.levelChange)
-        refreshUI(); applyShape(); wake()
     }
 
     /// Click and drag on the dial's ticks: the ticks follow the pointer one to one.

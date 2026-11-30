@@ -351,7 +351,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         c.hBar.onChange = { [weak self] v in self?.hudDragged(v) }
         c.progress.onScrub = { [weak self] f, final in self?.scrubbed(f, final: final) }
         view.dial.onDrag = { [weak self] dx, ph in self?.dialDragged(dx, ph) }
-        view.dial.onTap = { [weak self] i in self?.dialTapped(i) }
         view.onOpenSource = { [weak self] in    // on the lyrics the cover is a play / pause button; otherwise it opens the music app
             guard let s = self else { return }
             if s.lyricsVisible { s.playPauseTapped() } else { s.openSourceApp() }

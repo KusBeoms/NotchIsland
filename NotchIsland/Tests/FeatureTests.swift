@@ -848,22 +848,3 @@ assert(lineApp.shape == .activity && !lineApp.rowRevealed && lineApp.lastPlan?.r
 lineApp.privacy = PrivacyState(); lineApp.syncActivities(); lineApp.applyShape(); lineApp.refreshUI()
 assert(lineApp.lastPlan?.more == 0 && !lineApp.c.moreShown && lineApp.lastPlan?.row == [])
 print("One-line compact checks passed")
-
-// The dial carries an icon for each activity (each once), a tap jumps to it, and an open card keeps nothing beside the notch.
-let dialApp = makeTestApp()
-dialApp.media = Media(title: "t", artist: "a", playing: true, duration: 100, elapsed: 1, readAt: Date(), storeID: "", bundleID: "com.apple.Music")
-dialApp.timer.startStopwatch(); dialApp.privacy = PrivacyState(mic: true, camera: false, micApps: []); dialApp.syncActivities()
-dialApp.selected = .timer; dialApp.pinned = true; dialApp.applyShape(); dialApp.refreshUI()
-assert(dialApp.lastPlan == App.Plan() && dialApp.view.dial.items.count == 3)
-assert(dialApp.view.dial.items.map(\.label) == dialApp.acts.map { dialApp.dialItem($0).label })
-let wheel = dialApp.view.dial
-wheel.isHidden = false; wheel.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
-wheel.geometry = DialView.Geometry(body: NSRect(x: 80, y: 80, width: 340, height: 160))
-wheel.set(CGFloat(dialApp.acts.firstIndex(of: .timer)!), animated: false); wheel.needsLayout = true; wheel.layoutSubtreeIfNeeded()
-assert(wheel.iconHits.map(\.index).sorted() == [0, 1, 2])                          // each once, the shown one in the middle
-let middle = wheel.iconHits.first { $0.index == dialApp.acts.firstIndex(of: .timer) }!.frame
-assert(abs(middle.midX - 250) < 1 && middle.maxY < 80)                           // below the island, under its middle
-dialApp.dialTapped(dialApp.acts.firstIndex(of: .privacy)!)
-assert(dialApp.selected == .privacy && dialApp.cardKind == .privacy && dialApp.body == .info && dialApp.pinned)
-assert(dialApp.dialMargin == 76)
-print("Dial icon checks passed")
