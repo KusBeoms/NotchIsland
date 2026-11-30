@@ -12,7 +12,7 @@ extension App {
     func kindAtMouse() -> ActKind? {
         let a = acts
         guard !a.isEmpty else { return nil }
-        let m = NSEvent.mouseLocation
+        let m = pointer()
         if !rowView.isHidden, a.count >= 3 {
             let point = rowView.convert(panel.convertPoint(fromScreen: m), from: nil)
             if rowView.bounds.contains(point) {

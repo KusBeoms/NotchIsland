@@ -81,6 +81,7 @@ extension App {
         updateLockBorder()
         if let k = cardKind, let i = acts.firstIndex(of: k) {           // the wheel follows the shown activity (and a finger on it)
             view.dial.count = acts.count
+            if shape == .expanded && dialShown { view.dial.items = acts.map { dialItem($0) } }      // (only while it is seen)
             if Date().timeIntervalSince(lastScrollAt) > 0.6 {
                 // the wheel only ever turns the short way round to the shown activity (it may have been spun several times)
                 let n = CGFloat(acts.count)

@@ -598,7 +598,7 @@ final class TimerRing: NSView {
 /// ends, so the dial looks wrapped onto the island. (This view sits behind the island's black body, which hides the ends.)
 /// One long tick per live activity; the wheel goes round without an end, so the activities repeat on it.
 final class DialView: NSView {
-    static let perMajor = 6                                  // minor ticks between two activities
+    static let perMajor = 5                                  // ticks from one activity to the next (so that five fit on the visible arc)
     static let gap: CGFloat = 11                             // distance between ticks along the rim
     static let radius: CGFloat = 230                         // radius of the invisible circle
     static let bulge: CGFloat = 38                           // how far the rim hangs below the island's bottom edge
@@ -608,6 +608,23 @@ final class DialView: NSView {
     private var lengths = [CGFloat](repeating: 0, count: 60)         // each tick's current length (its shadow path follows it)
     var count = 1 { didSet { if count != oldValue { relayout() } } }
     private(set) var position: CGFloat = 0                   // in activities: 0 = the first, 1 = the second...
+
+    /// What stands on the wheel for an activity: its icon (or picture) and name.
+    struct Item: Equatable {
+        var key: String                 // changes whenever the look does
+        var symbol: String
+        var tint: NSColor
+        var label: String
+        var photo: NSImage?
+        static func == (a: Item, b: Item) -> Bool { a.key == b.key }
+    }
+    var items: [Item] = [] { didSet { if items != oldValue { chipShows.removeAll(); relayout() } } }
+    /// A tap (not a drag) on an activity's icon.
+    var onTap: ((Int) -> Void)?
+    private var chips: [(back: CALayer, glyph: CALayer)] = []
+    private var chipShows: [Int: Int] = [:]                  // chip -> the item drawn on it
+    private(set) var iconHits: [(index: Int, frame: CGRect)] = []
+    private let name = NSTextField(labelWithString: "")
     private var spring = SpringV()
     private let driver = FrameDriver()
     /// Light mode: dark ticks. Dark mode: light ticks. (Each tick also has an outline of the opposite colour, so it reads on
@@ -618,6 +635,20 @@ final class DialView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        for _ in 0..<7 {
+            let back = CALayer(), glyph = CALayer()
+            back.backgroundColor = NSColor(white: 0.06, alpha: 0.92).cgColor
+            back.borderColor = NSColor(white: 1, alpha: 0.22).cgColor
+            back.borderWidth = 1
+            back.shadowColor = NSColor.black.cgColor; back.shadowOpacity = 0.3; back.shadowRadius = 3; back.shadowOffset = .zero
+            glyph.contentsGravity = .resizeAspect
+            glyph.masksToBounds = true
+            back.addSublayer(glyph)
+            back.isHidden = true
+            chips.append((back, glyph))
+        }
+        name.font = .systemFont(ofSize: 11, weight: .semibold)
+        name.alignment = .center
         for _ in 0..<60 {
             let l = CALayer()
             l.borderWidth = 1
@@ -626,6 +657,8 @@ final class DialView: NSView {
             l.bounds = CGRect(x: 0, y: 0, width: 4.4, height: 14)
             layer?.addSublayer(l); ticks.append(l)
         }
+        for chip in chips { layer?.addSublayer(chip.back) }
+        addSubview(name)
         colour()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -635,6 +668,10 @@ final class DialView: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for l in ticks { l.backgroundColor = fill; l.borderColor = outline }
         CATransaction.commit()
+        name.textColor = NSColor(white: lightAppearance ? 0.05 : 1, alpha: 1)
+        let glow = NSShadow()
+        glow.shadowColor = NSColor(white: lightAppearance ? 1 : 0, alpha: 0.9); glow.shadowBlurRadius = 3
+        name.shadow = glow
     }
     override func layout() { super.layout(); relayout() }
 
@@ -642,18 +679,24 @@ final class DialView: NSView {
     var onDrag: ((CGFloat, Int) -> Void)?
     override func hitTest(_ p: NSPoint) -> NSView? {
         let b = geometry.body
-        guard alphaValue > 0.3, !isHidden, p.y < b.minY + 2, p.y > b.minY - DialView.bulge - 14,
+        guard alphaValue > 0.3, !isHidden, p.y < b.minY + 2, p.y > b.minY - DialView.bulge - 34,
               p.x > b.minX - 24, p.x < b.maxX + 24 else { return nil }
         return self
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    private var lastX: CGFloat = 0
-    override func mouseDown(with event: NSEvent) { lastX = event.locationInWindow.x; onDrag?(0, 0) }
+    private var lastX: CGFloat = 0, downX: CGFloat = 0
+    private var dragged = false
+    override func mouseDown(with event: NSEvent) { lastX = event.locationInWindow.x; downX = lastX; dragged = false; onDrag?(0, 0) }
     override func mouseDragged(with event: NSEvent) {
         let x = event.locationInWindow.x
-        onDrag?(x - lastX, 1); lastX = x
+        if abs(x - downX) > 3 { dragged = true }
+        if dragged { onDrag?(x - lastX, 1) }
+        lastX = x
     }
-    override func mouseUp(with event: NSEvent) { onDrag?(0, 2) }
+    override func mouseUp(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if !dragged, let hit = iconHits.first(where: { $0.frame.contains(p) }) { onTap?(hit.index) } else { onDrag?(0, 2) }
+    }
 
     /// Moves the wheel to `t` (in activities). A finger turning it sets it directly; otherwise it springs there.
     func set(_ t: CGFloat, animated: Bool) {
@@ -684,13 +727,59 @@ final class DialView: NSView {
         let unit = CGFloat(per) * gap
         let first = Int(floor((position * unit - R * thetaMax) / gap)) - 1
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        // each activity stands once on the visible part of the wheel: the places within half a round of the middle
+        let running = items.count
+        func standsIcon(_ j: Int) -> Bool {
+            let offset = CGFloat(j) - position
+            return running > 0 && offset > -CGFloat(running) / 2 + 0.001 && offset <= CGFloat(running) / 2 + 0.001
+        }
+        var used = 0
+        var named: (at: CGPoint, text: String)?
+        iconHits = []
+        for j in Int(floor(position - 3))...Int(ceil(position + 3)) where standsIcon(j) && used < chips.count {
+            let offset = CGFloat(j) - position
+            let th = offset * unit / R
+            guard abs(th) < thetaMax * 1.05 else { continue }
+            let index = ((j % running) + running) % running, item = items[index]
+            let near = max(0, 1 - abs(offset)), size = 22 + 10 * near          // the one in the middle is the largest
+            let at = CGPoint(x: c.x + sin(th) * (R - 6), y: c.y - cos(th) * (R - 6))
+            let (back, glyph) = chips[used]
+            back.isHidden = false
+            back.frame = CGRect(x: at.x - size / 2, y: at.y - size / 2, width: size, height: size)
+            back.cornerRadius = item.photo != nil ? size * 0.28 : size / 2
+            back.opacity = Float(pow(cos(min(abs(th) / thetaMax, 1) * .pi / 2), 0.5))
+            let side = item.photo != nil ? size - 2 : size * 0.58
+            glyph.frame = CGRect(x: (size - side) / 2, y: (size - side) / 2, width: side, height: side)
+            glyph.cornerRadius = item.photo != nil ? size * 0.26 : 0
+            if chipShows[used] != index {
+                chipShows[used] = index
+                let scale = window?.backingScaleFactor ?? 2
+                let image = item.photo ?? NSImage(systemSymbolName: item.symbol, accessibilityDescription: item.label)?
+                    .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 16, weight: .semibold).applying(.init(paletteColors: [item.tint])))
+                glyph.contents = image?.layerContents(forContentsScale: scale)
+                glyph.contentsScale = scale
+            }
+            iconHits.append((index, back.frame.insetBy(dx: -5, dy: -5)))
+            if abs(offset) <= 0.5 { named = (at, item.label) }
+            used += 1
+        }
+        for i in used..<chips.count { chips[i].back.isHidden = true; chipShows[i] = nil }
+        name.isHidden = named == nil
+        if let named {
+            if name.stringValue != named.text { name.stringValue = named.text }
+            let size = name.fittingSize
+            name.frame = NSRect(x: (named.at.x - size.width / 2).rounded(), y: named.at.y - 16 - 4 - size.height, width: size.width, height: size.height)
+        }
         for (i, l) in ticks.enumerated() {
             let k = first + i
             let th = (CGFloat(k) * gap - position * unit) / R               // angle from straight down; ticks are spaced evenly on the rim
             guard abs(th) < thetaMax else { l.isHidden = true; continue }
             let n = CGPoint(x: sin(th), y: -cos(th))                        // outwards from the centre
             let edge = abs(th) / thetaMax                                   // 0 in the middle ... 1 where it tucks in
-            let major = ((k % per) + per) % per == 0                        // the wheel goes round: the activities repeat on it
+            // where an icon stands there is no tick (nor right beside it); other long places are ordinary ticks
+            let nearest = Int((CGFloat(k) / CGFloat(per)).rounded())
+            if standsIcon(nearest) && abs(k - nearest * per) <= 1 { l.isHidden = true; continue }
+            let major = items.isEmpty && ((k % per) + per) % per == 0
             // the tick at the middle brightens as it arrives (not all at once half way)
             let chosen = major ? min(1, max(0, (0.6 - abs(CGFloat(k / per) - position)) / 0.2)) : 0
             let len = (major ? 22 : 12) * (1 - 0.3 * edge)
