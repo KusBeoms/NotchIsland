@@ -670,3 +670,16 @@ tuneApp.media = longTrack
 showCard(tuneApp, .media)
 assert(fits(tuneApp.c.remainL) && tuneApp.c.remainL.frame.width == tuneApp.c.elapsedL.frame.width && tuneApp.c.progress.frame.width <= shortLine)
 print("Card layout checks passed")
+
+// The shadow: none while resting (the island is part of the notch), under the open island, deeper under the pointer.
+let shadowApp = makeTestApp()
+shadowApp.attachShadow(to: shadowApp.mainP) { CGPath(rect: CGRect(origin: .zero, size: $0), transform: nil) }
+shadowApp.timer.startStopwatch(); shadowApp.refreshUI(); shadowApp.applyShape()
+assert(shadowApp.shape == .activity && shadowApp.mainP.shadow!.depth == .flat && ShadowView.Depth.flat.shadow.opacity == 0)
+shadowApp.hoverUntil = Date().addingTimeInterval(5); shadowApp.applyShape()
+assert(shadowApp.shape == .peek && shadowApp.mainP.shadow!.depth == .lifted)
+shadowApp.hoverUntil = .distantPast; shadowApp.selected = .timer; shadowApp.pinned = true; shadowApp.applyShape()
+assert(shadowApp.shape == .expanded && shadowApp.mainP.shadow!.depth == .floating)
+shadowApp.pinned = false; shadowApp.applyShape()
+assert(shadowApp.shape == .activity && shadowApp.mainP.shadow!.depth == .flat)
+print("Shadow depth checks passed")

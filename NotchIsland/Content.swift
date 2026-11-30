@@ -73,12 +73,22 @@ final class ShadowView: NSView {
     static let pad: CGFloat = 36                                  // room around the island for the blur
     var pathProvider: ((CGSize) -> CGPath)?
     private let shape = CAShapeLayer()
-    private static let rest: (opacity: Float, radius: CGFloat) = (0.4, 12), raised: (opacity: Float, radius: CGFloat) = (0.6, 17)
-    /// Under the pointer the island lifts off a little: a deeper, softer shadow.
-    var lifted = false {
+    /// How far off the screen the island stands. Resting (flat) it is part of the notch and casts nothing; opened it floats
+    /// over the windows; under the pointer it lifts, with a deeper, softer shadow.
+    enum Depth {
+        case flat, floating, lifted
+        var shadow: (opacity: Float, radius: CGFloat) {
+            switch self {
+            case .flat:     return (0, 12)
+            case .floating: return (0.4, 12)
+            case .lifted:   return (0.6, 17)
+            }
+        }
+    }
+    var depth = Depth.flat {
         didSet {
-            guard lifted != oldValue else { return }
-            let to = lifted ? Self.raised : Self.rest, from = shape.presentation() ?? shape
+            guard depth != oldValue else { return }
+            let to = depth.shadow, from = shape.presentation() ?? shape
             let (opacity, radius) = (from.shadowOpacity, from.shadowRadius)
             CATransaction.begin(); CATransaction.setDisableActions(true)
             shape.shadowOpacity = to.opacity; shape.shadowRadius = to.radius
@@ -86,7 +96,8 @@ final class ShadowView: NSView {
             guard !Motion.reduce, window != nil else { return }
             for (key, start, end) in [("shadowOpacity", CGFloat(opacity), CGFloat(to.opacity)), ("shadowRadius", radius, to.radius)] {
                 let a = CABasicAnimation(keyPath: key)
-                a.fromValue = start; a.toValue = end; a.duration = 0.18; a.timingFunction = Motion.appear
+                a.fromValue = start; a.toValue = end
+                a.duration = depth == .flat ? 0.3 : 0.18; a.timingFunction = Motion.appear     // fades as the island settles back
                 shape.add(a, forKey: key)
             }
         }
@@ -97,8 +108,8 @@ final class ShadowView: NSView {
         layer?.addSublayer(shape)
         shape.fillColor = NSColor.black.cgColor
         shape.shadowColor = NSColor.black.cgColor
-        shape.shadowOpacity = Self.rest.opacity
-        shape.shadowRadius = Self.rest.radius
+        shape.shadowOpacity = depth.shadow.opacity
+        shape.shadowRadius = depth.shadow.radius
         shape.shadowOffset = CGSize(width: 0, height: -5)       // falls a little downwards
     }
     required init?(coder: NSCoder) { fatalError() }

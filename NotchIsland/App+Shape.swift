@@ -53,7 +53,11 @@ extension App {
             case .collapsed: spring(was == .peek ? .unpeek : .close)
             default:         spring(was == .peek ? .unpeek : .compact)
             }
-            mainP.shadow?.lifted = target == .peek || target == .pressed
+            switch target {                            // resting it is part of the notch: no shadow
+            case .peek, .pressed: mainP.shadow?.depth = .lifted
+            case .expanded:       mainP.shadow?.depth = .floating
+            default:              mainP.shadow?.depth = .flat
+            }
         }
         let onNotch = overRealNotch
         if !onNotch && !pinClosing { swellSuppressed = false }
