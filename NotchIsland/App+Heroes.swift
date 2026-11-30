@@ -4,6 +4,8 @@ import AppKit
 
 extension App {
     struct Hero { var view: NSView; var rect: NSRect }
+    /// What decides where the pictures are.
+    struct HeroPlaces: Equatable { var expanded: Bool, body: Body, kind: ActKind?, acts: [ActKind] }
 
     /// Only the real window moves things (tests lay the views out by hand, and a hidden island shows nothing).
     var motionVisible: Bool { view.superview is CanvasView && panel.isVisible }

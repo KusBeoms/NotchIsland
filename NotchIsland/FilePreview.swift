@@ -119,12 +119,9 @@ final class FilePreviews {
 
     init() { cache.countLimit = 80 }
 
-    func key(for url: URL) -> String {
-        // URL resource values can be cached on the URL instance after a file is edited.
-        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-        let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
-        return "\(url.path)|\(modified)|\(size)"
+    func key(for url: URL) -> String { Self.key(url, FileLookup.shared.facts(url)) }
+    static func key(_ url: URL, _ facts: FileFacts) -> String {
+        "\(url.path)|\(facts.modified.timeIntervalSince1970)|\(facts.size ?? 0)"
     }
 
     func cached(for url: URL) -> NSImage? { cache.object(forKey: key(for: url) as NSString) }
@@ -213,17 +210,21 @@ final class FilePreviewView: NSView {
         if side != laidOutSize { laidOutSize = side; style() }
     }
 
+    /// Look again at the next `setFile`, however recently the file was looked at.
+    func recheck() { checkedAt = .distantPast }
+
     func setFile(_ url: URL) {
         guard representedURL != url || Date().timeIntervalSince(checkedAt) >= 3 else { return }
         checkedAt = Date()
-        let key = FilePreviews.shared.key(for: url)
-        let gone = !FileManager.default.fileExists(atPath: url.path)
+        let facts = FileLookup.shared.facts(url)
+        let key = FilePreviews.key(url, facts)
+        let gone = !facts.exists
         if representedKey == key && loaded && gone == missing { return }
         if representedKey != key || gone != missing {
-            let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
             representedKey = key; representedURL = url; loaded = false; missing = gone
-            kind = FileKind.of(url, isDirectory: isDirectory)
-            setPicture(kind.usesSystemIcon && !gone ? NSWorkspace.shared.icon(forFile: url.path) : nil)
+            kind = FileKind.of(url, isDirectory: facts.isDirectory)
+            // (the system's icon is read from the file itself: not from a drive that may stall)
+            setPicture(kind.usesSystemIcon && !gone && !FileLookup.shared.isSlow(url.path) ? NSWorkspace.shared.icon(forFile: url.path) : nil)
             tagLabel.stringValue = kind.tag(for: url)
             toolTip = url.lastPathComponent
             setAccessibilityLabel(url.lastPathComponent + " 미리보기")

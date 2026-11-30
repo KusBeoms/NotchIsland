@@ -48,8 +48,12 @@ extension App {
 
     func refreshUI() {
         syncActivities()
-        let heroes = heroPlacements()          // where the pictures are before anything changes
+        // where the pictures are before anything changes (looked up only when something can change places: it is not free,
+        // and this runs ten times a second)
         let b = body
+        let places = HeroPlaces(expanded: shape == .expanded, body: b, kind: cardKind, acts: acts)
+        let heroes = places == heroPlaces ? [:] : heroPlacements()
+        heroPlaces = places
         c.body = b
         if !acts.contains(.media) { lyricsRequested = false }      // switching to another activity keeps the lyrics for when the music card returns
         c.lyricsVisible = lyricsVisible
@@ -195,7 +199,7 @@ extension App {
             c.fIcon.setFile(u)
             setText(c.fName, u.lastPathComponent)
             setText(c.fSub, fileSubtitle(u))
-            c.setFileActionsEnabled(FileManager.default.fileExists(atPath: u.path))
+            c.setFileActionsEnabled(FileLookup.shared.facts(u).exists)
             c.cards[.file]?.needsLayout = true          // one line or two under the name
         }
 

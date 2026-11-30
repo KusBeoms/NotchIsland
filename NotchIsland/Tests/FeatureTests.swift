@@ -683,3 +683,101 @@ assert(shadowApp.shape == .expanded && shadowApp.mainP.shadow!.depth == .floatin
 shadowApp.pinned = false; shadowApp.applyShape()
 assert(shadowApp.shape == .activity && shadowApp.mainP.shadow!.depth == .flat)
 print("Shadow depth checks passed")
+
+// The loop runs at full rate only while something is under way, not just because something is on screen.
+let rateApp = makeTestApp()
+rateApp.media = Media(title: "t", artist: "a", playing: true, duration: 100, elapsed: 1, readAt: Date(), storeID: "", bundleID: "com.apple.Music")
+rateApp.refreshUI(); rateApp.applyShape(); rateApp.atRest = true
+assert(rateApp.shape == .activity && !rateApp.stepNeedsFullRate)                          // music in the wings: idle rate
+rateApp.selected = .media; rateApp.pinned = true; rateApp.applyShape(); rateApp.atRest = true
+assert(rateApp.shape == .expanded && !rateApp.stepNeedsFullRate)                          // a resting open card too
+rateApp.atRest = false; assert(rateApp.stepNeedsFullRate); rateApp.atRest = true           // while it moves
+rateApp.pressing = true; assert(rateApp.stepNeedsFullRate); rateApp.pressing = false
+rateApp.hudUntil = Date().addingTimeInterval(5); assert(rateApp.stepNeedsFullRate); rateApp.hudUntil = .distantPast
+// what is playing: asked often while a card shows it, seldom while a player that announces changes plays in the wings
+assert(rateApp.musicPollInterval == 2)
+rateApp.pinned = false; rateApp.applyShape()
+assert(rateApp.musicPollInterval == 10)
+rateApp.media?.bundleID = "com.google.Chrome"; assert(rateApp.musicPollInterval == 3)
+rateApp.media?.playing = false; assert(rateApp.musicPollInterval == 5)
+rateApp.media = nil; assert(rateApp.musicPollInterval == 5)
+// silence: rebuild the tap soon, then ever more seldom
+assert(AudioLevels.silencePatience(restarts: 0) == 6 && AudioLevels.silencePatience(restarts: 1) == 12)
+assert(AudioLevels.silencePatience(restarts: 3) == 48 && AudioLevels.silencePatience(restarts: 100) == 60)
+print("Loop rate, poll interval and audio patience checks passed")
+
+// Pasted files that left the pocket go to the Trash a week later; those in it (or just cleared) stay.
+let sweepApp = makeTestApp()
+var swept: [String] = []
+sweepApp.discardFile = { swept.append($0.lastPathComponent); try? FileManager.default.removeItem(at: $0) }
+let longAgo = Date().addingTimeInterval(-8 * 24 * 3600)
+func pasted(_ text: String) -> URL {
+    let u = sweepApp.savePasted(text)!
+    try! FileManager.default.setAttributes([.modificationDate: longAgo], ofItemAtPath: u.path)
+    return u
+}
+let kept = pasted("kept"), orphan = pasted("orphan"), removed = pasted("removed")
+let fresh = sweepApp.savePasted("fresh")!
+sweepApp.fileAdd([kept, removed])
+sweepApp.fileRemove(removed)                              // leaving the pocket starts its week
+sweepApp.sweepPasted()
+assert(swept.isEmpty)                                     // nothing is swept before the saved pocket has been read
+sweepApp.pocketLoaded = true
+sweepApp.sweepPasted()
+assert(swept == [orphan.lastPathComponent])
+assert(FileManager.default.fileExists(atPath: kept.path) && FileManager.default.fileExists(atPath: removed.path) && FileManager.default.fileExists(atPath: fresh.path))
+sweepApp.sweepPasted(now: Date().addingTimeInterval(8 * 24 * 3600))
+assert(Set(swept) == Set([orphan, removed, fresh].map { $0.lastPathComponent }) && FileManager.default.fileExists(atPath: kept.path))
+sweepApp.filesClear(); sweepApp.sweepPasted(now: Date().addingTimeInterval(8 * 24 * 3600))
+assert(FileManager.default.fileExists(atPath: kept.path))                                     // clearing can still be undone
+try? FileManager.default.removeItem(at: sweepApp.pasteDirectory)
+print("Pasted file sweep checks passed")
+
+// A renamed or moved file is followed; one thrown away is not; a moment's absence is not a move.
+let followDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ni-follow-\(getpid())")
+try! FileManager.default.createDirectory(at: followDir.appendingPathComponent("sub"), withIntermediateDirectories: true)
+try! FileManager.default.createDirectory(at: followDir.appendingPathComponent(".Trash"), withIntermediateDirectories: true)
+let original = followDir.appendingPathComponent("보고서.pdf"), other = followDir.appendingPathComponent("other.txt")
+try! "r".write(to: original, atomically: true, encoding: .utf8); try! "o".write(to: other, atomically: true, encoding: .utf8)
+let followApp = makeTestApp()
+followApp.fileAdd([original, other])
+assert(followApp.fileBookmarks.count == 2)
+followApp.selected = .file(original); followApp.pinned = true; followApp.refreshUI(); followApp.applyShape()
+let moved = followDir.appendingPathComponent("sub/최종 보고서.pdf")
+try! FileManager.default.moveItem(at: original, to: moved)
+let start = Date()
+followApp.checkFiles(now: start)
+assert(followApp.files[0] == original)                                                        // not at once
+followApp.checkFiles(now: start.addingTimeInterval(4))
+assert(followApp.files.count == 2 && followApp.files[0].lastPathComponent == "최종 보고서.pdf")
+assert(followApp.selected == .file(followApp.files[0]) && followApp.actOrder.contains(.file(followApp.files[0])) && !followApp.actOrder.contains(.file(original)))
+followApp.refreshUI()
+assert(followApp.c.fName.stringValue == "최종 보고서.pdf" && followApp.c.fOpenB.isEnabled)
+try! FileManager.default.moveItem(at: other, to: followDir.appendingPathComponent(".Trash/other.txt"))
+followApp.checkFiles(now: start.addingTimeInterval(10)); followApp.checkFiles(now: start.addingTimeInterval(20))
+assert(followApp.files.count == 2 && followApp.files[1] == other)                             // stays where it was: missing
+followApp.filesClear()
+assert(followApp.fileBookmarks.isEmpty)
+try? FileManager.default.removeItem(at: followDir)
+print("File following checks passed")
+
+// A file on a drive that stalls never holds up the main thread: it is looked at elsewhere and the answer arrives later.
+let lookup = FileLookup.shared, wasSlow = lookup.isSlow, wasRead = lookup.read, wasChange = lookup.onChange
+lookup.isSlow = { $0.hasPrefix("/Volumes/ni-stalled") }
+lookup.read = { _ in Thread.sleep(forTimeInterval: 0.4); return FileFacts(exists: false) }
+let remote = URL(fileURLWithPath: "/Volumes/ni-stalled-\(getpid())/a.pdf", isDirectory: false)
+var news: [URL] = []
+lookup.onChange = { news.append($0) }
+let askedAt = Date()
+assert(lookup.facts(remote).exists)                                          // assumed there until a look says otherwise
+let slowApp = makeTestApp()
+slowApp.fileAdd([remote]); slowApp.selected = .file(remote); slowApp.pinned = true; slowApp.refreshUI(); slowApp.applyShape()
+assert(Date().timeIntervalSince(askedAt) < 0.3 && news.isEmpty)              // nothing waited for the drive
+RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+assert(news == [remote] && !lookup.facts(remote).exists)
+slowApp.fileLookedUp(remote)
+assert(!slowApp.c.fOpenB.isEnabled && slowApp.c.fSub.stringValue.hasPrefix("연결을 확인하세요"))
+slowApp.fileRemove(remote)
+lookup.isSlow = wasSlow; lookup.read = wasRead; lookup.onChange = wasChange
+assert(!FileLookup.onOtherVolume(NSTemporaryDirectory()) && FileLookup.onOtherVolume("/Volumes/Share/a"))
+print("Slow drive checks passed")

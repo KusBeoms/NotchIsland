@@ -3,6 +3,7 @@ import Accelerate
 import AudioToolbox
 import CoreAudio
 import IOKit.ps
+import UniformTypeIdentifiers
 
 // MARK: - Content (flipped: y grows downward from the top of the island)
 
@@ -28,7 +29,9 @@ class FileDragView: NSView, NSDraggingSource {
         downPoint = nil; draggingURL = u
         onDragBegan?()
         let item = NSDraggingItem(pasteboardWriter: u as NSURL)
-        let img = (FilePreviews.shared.cached(for: u) ?? NSWorkspace.shared.icon(forFile: u.path)).copy() as! NSImage
+        let icon = FileLookup.shared.isSlow(u.path) ? NSWorkspace.shared.icon(for: UTType(filenameExtension: u.pathExtension) ?? .data)
+                                                    : NSWorkspace.shared.icon(forFile: u.path)      // (reading it could stall a slow drive)
+        let img = (FilePreviews.shared.cached(for: u) ?? icon).copy() as! NSImage
         img.size = NSSize(width: 48, height: 48)
         let at = convert(event.locationInWindow, from: nil)
         item.setDraggingFrame(NSRect(x: at.x - 24, y: at.y - 24, width: 48, height: 48), contents: img)

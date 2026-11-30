@@ -4,22 +4,26 @@ import AudioToolbox
 import CoreAudio
 import IOKit.ps
 
-// MARK: - The file pocket: add, remove, drag in and out.
+// MARK: - The file pocket: add, remove, follow, drag in and out.
 
 extension App {
     // MARK: files (the pocket)
 
     func fileAdd(_ urls: [URL]) {
-        for u in urls where !files.contains(u) { files.append(u) }
+        for u in urls where !files.contains(where: { $0.path == u.path }) { files.append(u) }
         syncActivities(); fileSave(); refreshUI()
+        checkFiles()                              // bookmarks, so that they can be followed later
     }
     func fileRemove(_ u: URL) {
+        stampPasted([u])
         files.removeAll { $0 == u }; slotItems.removeValue(forKey: .file(u))
+        forgetBookmark(u)
         syncActivities(); fileSave(); refreshUI()
     }
     @objc func filesClear() {
         clearedFiles = files
-        for u in files { slotItems.removeValue(forKey: .file(u)) }
+        stampPasted(files)
+        for u in files { slotItems.removeValue(forKey: .file(u)); forgetBookmark(u) }
         files.removeAll(); syncActivities(); fileSave(); refreshUI()
     }
     @objc func restoreClearedFiles() {
@@ -28,15 +32,79 @@ extension App {
     func fileSave() {
         guard demoShelf == nil else { return }
         UserDefaults.standard.set(files.map { $0.path }, forKey: "pocketFiles")
+        let marks = files.compactMap { u in fileBookmarks[u].map { (u.path, $0) } }
+        UserDefaults.standard.set(Dictionary(marks, uniquingKeysWith: { first, _ in first }), forKey: "pocketBookmarks")
     }
     func fileLoad() {
         let paths = demoShelf ?? UserDefaults.standard.stringArray(forKey: "pocketFiles") ?? []
-        files = paths.map { URL(fileURLWithPath: $0) }
+        // (making a URL otherwise asks the drive whether it is a folder: not one that may stall)
+        files = paths.map { FileLookup.shared.isSlow($0) ? URL(fileURLWithPath: $0, isDirectory: false) : URL(fileURLWithPath: $0) }
+        let marks = demoShelf == nil ? UserDefaults.standard.dictionary(forKey: "pocketBookmarks") as? [String: Data] ?? [:] : [:]
+        fileBookmarks = Dictionary(files.compactMap { u in marks[u.path].map { (u, $0) } }, uniquingKeysWith: { first, _ in first })
+        pocketLoaded = true
     }
+
+    // MARK: following files that are renamed or moved
+
+    private func forgetBookmark(_ u: URL) {
+        fileBookmarks.removeValue(forKey: u); bookmarkedID.removeValue(forKey: u); missingSince.removeValue(forKey: u)
+    }
+
+    /// Run every few seconds: keeps a bookmark of each file that is there, and looks for the ones that are not.
+    func checkFiles(now: Date = Date()) {
+        for u in files {
+            let facts = FileLookup.shared.facts(u)
+            if facts.exists {
+                missingSince.removeValue(forKey: u)
+                guard let id = facts.fileID, bookmarkedID[u] != id else { continue }
+                bookmarkedID[u] = id
+                FileLookup.shared.bookmark(u) { [weak self] data in
+                    guard let self, self.files.contains(u) else { return }
+                    self.fileBookmarks[u] = data; self.fileSave()
+                }
+            } else if let data = fileBookmarks[u] {
+                // gone for a moment is not gone: an app saving it takes it away and puts it back
+                let since = missingSince[u] ?? now
+                missingSince[u] = since
+                guard now.timeIntervalSince(since) >= 3 else { continue }
+                FileLookup.shared.locate(data, wasAt: u) { [weak self] found in
+                    if let found { self?.fileMoved(u, to: found) }
+                }
+            }
+        }
+    }
+
+    /// The same file under its new name or in its new folder.
+    func fileMoved(_ old: URL, to new: URL) {
+        guard let i = files.firstIndex(of: old), new.path != old.path else { return }
+        if files.contains(where: { $0.path == new.path }) { fileRemove(old); return }
+        files[i] = new
+        if let k = actOrder.firstIndex(of: .file(old)) { actOrder[k] = .file(new) }
+        if selected == .file(old) { selected = .file(new) }
+        slotItems.removeValue(forKey: .file(old))              // its small views are made again, with the new name
+        fileBookmarks[new] = fileBookmarks[old]
+        forgetBookmark(old)
+        fileInfo.removeValue(forKey: old); c.fileShown = nil
+        fileSave(); refreshUI(); applyShape()
+        checkFiles()
+    }
+
+    /// A look at a file on a slow drive has come back.
+    func fileLookedUp(_ u: URL) {
+        guard files.contains(u) else { return }
+        fileInfo.removeValue(forKey: u); c.fileShown = nil
+        (slotItems[.file(u)]?.icon as? FilePreviewView)?.recheck()
+        c.fIcon.recheck()
+        checkFiles()
+        refreshUI(); applyShape()
+    }
+
+    // MARK: the open card
+
     /// Opens the shown file with its app, then gets out of the way (like opening the music app from the cover).
     @objc func openFileTapped() {
         guard case .file(let u)? = cardKind else { return }
-        guard FileManager.default.fileExists(atPath: u.path) else {       // gone since the card was filled: show that instead
+        guard FileLookup.shared.facts(u).exists else {       // gone since the card was filled: show that instead
             fileInfo.removeValue(forKey: u); c.fileShown = nil; refreshUI()
             return
         }
@@ -52,10 +120,11 @@ extension App {
     }
 
     func fileSubtitle(_ u: URL) -> String {
-        guard FileManager.default.fileExists(atPath: u.path) else { return "연결을 확인하세요 · 파일에 접근할 수 없음" }
+        let facts = FileLookup.shared.facts(u)
+        guard facts.exists else { return "연결을 확인하세요 · 파일에 접근할 수 없음" }
         if let c = fileInfo[u] { return c }
         if isPasted(u) { let preview = pastedPreview(u); fileInfo[u] = preview; return preview }     // what it says, not where it is
-        let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 }.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
+        let size = facts.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
         let info = [u.deletingLastPathComponent().lastPathComponent, size].compactMap { $0 }.joined(separator: " · ")
         fileInfo[u] = info
         return info

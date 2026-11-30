@@ -7,7 +7,7 @@ import IOKit.ps
 // MARK: - The main loop: its timer and the periodic work done on every tick.
 
 extension App {
-    /// The main loop runs at 60Hz only while something is on screen or moving; when the island rests it drops to 30Hz
+    /// The main loop runs at 60Hz only while something is under way; when the island rests it drops to 30Hz
     /// (the light sensor's own rate), with a little tolerance so the system can coalesce the wakeups.
     func scheduleStep(busy: Bool, deep: Bool = false) {
         stepTimer?.invalidate()
@@ -20,14 +20,24 @@ extension App {
         stepTimer = t
     }
 
-    /// Something is visible, moving, pressed or dragged: needs the full frame rate.
+    /// Something the loop itself has to follow closely is under way. What is merely on screen does not need it: the island's
+    /// motion runs on the display link, the pointer is told by mouse events, and its contents are redrawn 10 times a second
+    /// at either rate.
     var stepNeedsFullRate: Bool {
         if islandSuppressed { return false }          // hidden: nothing moves on screen
-        // a locked island that rests with nothing playing or counting needs no more than the idle rate (the lyrics move on
-        // their own display link)
-        let restingLocked = locked && shape == .expanded && atRest && media?.playing != true && !timer.running
-        let restingNote = body == .note && shape == .expanded && atRest
-        return (shape != .collapsed && !restingLocked && !restingNote) || !atRest || hudActive || pressing || dragActive || dropping || scrollHolding || alertText != nil || banner != nil
+        let lyricsRunning = lyricsVisible && media?.playing == true      // the loop sets the next line going
+        return !atRest || hudActive || pressing || dragActive || dropping || scrollHolding || alertText != nil || banner != nil || lyricsRunning
+    }
+
+    /// Players that announce every play, pause and track change (see `watchMusicApps`).
+    static let announcingPlayers: Set<String> = ["com.apple.Music", "com.spotify.client"]
+
+    /// How often to ask what is playing (each time a process is started): often while a card shows it, seldom while only the
+    /// wings do and the player would say so itself if anything changed.
+    var musicPollInterval: TimeInterval {
+        if shape == .expanded { return 2 }
+        guard let m = media, m.playing else { return 5 }
+        return Self.announcingPlayers.contains(m.bundleID) ? 10 : 3
     }
 
     // MARK: periodic work
@@ -217,7 +227,8 @@ extension App {
         trackFileDrag(NSEvent.mouseLocation)
         // a release that never arrived must not leave Command-V taken from the other apps
         if islandHeld && NSEvent.pressedMouseButtons & 1 == 0 { islandHeld = false }
-        if due(&tFiles, 5) { fileInfo.removeAll(); c.fileShown = nil }
+        if due(&tFiles, 5) { fileInfo.removeAll(); c.fileShown = nil; checkFiles() }
+        if due(&tPasteSweep, 6 * 3600) { sweepPasted() }                // (the first pass after launch, then now and then)
         if due(&tVolume, 2) { pollVolume() }       // safety net only: volume changes normally arrive as events (watchVolume)
         if lyricsVisible {
             lyrics.refreshIfNeeded()
@@ -228,8 +239,7 @@ extension App {
             }
         }
         if due(&tBattery, 5) { pollBattery() }     // safety net; battery changes normally arrive from IOKit (watchBattery)
-        // each lookup spawns osascript: poll faster only while a track is playing or the card is open
-        if due(&tMusic, shape == .expanded ? 2 : (media?.playing == true ? 3 : 5)) { pollMusic() }
+        if due(&tMusic, musicPollInterval) { pollMusic() }
         if let m = media, !m.playing, !demoMedia, demoActsN == nil, shape != .expanded,
            now.timeIntervalSince(lastPlayingAt) > 4 { media = nil }     // paused for a while: let it go
         checkMissionControl(forced: false)

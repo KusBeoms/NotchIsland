@@ -20,6 +20,10 @@ final class AudioLevels {
     private var watchdog: DispatchSourceTimer?
     private var outputListener: AudioObjectPropertyListenerBlock?
     private(set) var live = false                 // true once audio blocks actually arrive
+    private var silentRestarts = 0                // rebuilt for silence this many times without hearing anything
+    /// How long silence lasts before the tap is rebuilt. Something that plays without sound (a muted video) is silent for
+    /// good, so each rebuild that brings nothing waits twice as long, up to a minute.
+    static func silencePatience(restarts: Int) -> Double { min(60, 6 * pow(2, Double(min(restarts, 8)))) }
     private var lastBlock = CFAbsoluteTimeGetCurrent() - 100
     private var lastSound = CFAbsoluteTimeGetCurrent()          // last block that actually carried signal
     private var tap = AudioObjectID(kAudioObjectUnknown), agg = AudioObjectID(kAudioObjectUnknown)
@@ -45,10 +49,11 @@ final class AudioLevels {
     /// The tap is tied to the output device it was built on: when the output changes (AirPods connect, a Bluetooth profile switch,
     /// the sample rate changes...) it goes silent. So rebuild it on every change, and whenever blocks stop arriving.
     private func begin() {
+        silentRestarts = 0
         start()
         var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultSystemOutputDevice,
                                            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        let l: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.restart() }
+        let l: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.silentRestarts = 0; self?.restart() }
         outputListener = l
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, q, l)
         let t = DispatchSource.makeTimerSource(queue: q)
@@ -58,7 +63,10 @@ final class AudioLevels {
             let now = CFAbsoluteTimeGetCurrent()
             if s.failed { if now - s.startedAt > 5 { s.restart() } }                         // setup failed (e.g. right after a device change): try again
             else if now - s.startedAt > 2, now - s.lastBlock > 2 { s.restart() }              // blocks stopped arriving
-            else if now - s.startedAt > 6, now - s.lastSound > 6 { s.restart() }              // blocks arrive but only silence: a stale tap while sound is playing
+            else {                                                                            // blocks arrive but only silence: perhaps a stale tap
+                let patience = AudioLevels.silencePatience(restarts: s.silentRestarts)
+                if now - s.startedAt > patience, now - s.lastSound > patience { s.silentRestarts += 1; s.restart() }
+            }
         }
         t.resume(); watchdog = t
     }
@@ -130,7 +138,7 @@ final class AudioLevels {
         fill = min(n, fill + frames)
         let now = CFAbsoluteTimeGetCurrent()
         lastBlock = now; live = true
-        if peak > 1e-5 { lastSound = now }
+        if peak > 1e-5 { lastSound = now; silentRestarts = 0 }
         guard now - lastAnalysis >= 1.0 / 40 else { return }       // the bars only redraw at 30Hz: no need for a FFT per audio block
         lastAnalysis = now
         analyse()

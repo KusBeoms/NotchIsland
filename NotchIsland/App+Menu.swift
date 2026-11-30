@@ -130,11 +130,32 @@ extension App {
     }
 
     @objc func menuGuide() { showGuide() }
+    static let guideText = """
+    열기와 닫기
+    • 노치를 클릭하거나 Command + . (길게 누르면 손을 떼기 전에 펼쳐짐)
+    • 바깥을 클릭하면 닫힘
+    • 고정: 펼친 상태에서 노치에 포인터를 올리면 점선이 흐름. 클릭하면 고정, 다시 클릭하면 해제
+    • 여러 활동은 아래 다이얼을 드래그하거나 가로로 스크롤해 전환. 메뉴 막대의 활동 목록에서도 열 수 있음
+
+    파일과 글
+    • 파일을 노치에 끌어다 놓으면 주머니에 보관, 노치에서 끌어내면 꺼냄 (⌘를 누른 채 놓으면 남음)
+    • 노치를 누른 채 ⌘V: 복사한 글을 txt 파일로 보관. 카드의 '보기'로 크게 봄
+    • 붙여넣은 글은 '빼기'를 누르면 바로, 끌어내거나 주머니를 비우면 7일 뒤 휴지통으로 이동
+
+    음악
+    • 카드에서 가로로 스크롤하면 재생 위치 이동
+    • Apple Music은 카드를 길게 누르거나 말풍선 버튼으로 가사 보기
+
+    키보드
+    • Tab / Shift + Tab으로 선택, Enter 또는 Space로 실행, 슬라이더는 좌우 방향키
+
+    미디어 키와 Esc로 닫기에는 접근성 권한이 필요합니다. 권한 없이도 나머지 기능을 사용할 수 있습니다.
+    """
     func showGuide() {
         UserDefaults.standard.set(true, forKey: "hasSeenGuide")
         let alert = NSAlert()
         alert.messageText = "NotchIsland 사용법"
-        alert.informativeText = "노치를 클릭하거나 Command + .으로 열고 닫습니다. 펼친 상태에서 Tab / Shift + Tab으로 선택하고 Enter 또는 Space로 실행합니다. 슬라이더는 좌우 방향키로 조절합니다. 여러 활동은 아래 다이얼을 드래그하거나 가로로 스크롤해 전환합니다. 음악 카드에서 가로 스크롤하면 재생 위치가 이동합니다. 파일을 노치로 드래그해 보관하고, 메뉴 막대의 활동 목록에서 모든 항목을 열 수 있습니다.\n\n미디어 키와 Esc로 닫기에는 접근성 권한이 필요합니다. 권한 없이도 나머지 기능을 사용할 수 있습니다."
+        alert.informativeText = Self.guideText
         alert.addButton(withTitle: "확인")
         if !AXIsProcessTrusted() { alert.addButton(withTitle: "접근성 권한 설정") }
         NSApp.activate(ignoringOtherApps: true)

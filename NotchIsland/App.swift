@@ -38,6 +38,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var lastFrame: CFTimeInterval?                          // the previous animation frame (nil while the link rests)
     let lyricsDriver = FrameDriver()                        // lyrics move with the screen's refresh
     var shownKind: ActKind?                                 // the activity on the card at the last refresh (slide direction)
+    var heroPlaces: HeroPlaces?                             // what the pictures' places were decided by at the last refresh
     var shownExpanded = false
     var signalSources: [DispatchSourceSignal] = []
     var simLux: Double?
@@ -48,7 +49,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var view: IslandView!
     var c: Content { view.content }
     static func pickScreen() -> NSScreen { NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main ?? NSScreen.screens[0] }
-    var screen: NSScreen = App.pickScreen()
+    var screen: NSScreen = App.pickScreen() { didSet { measuredNotch = nil } }       // (set again on every screen change)
+    var measuredNotch: CGSize?
     let timer = TimerModel()
     var shape: Shape = .collapsed
 
@@ -119,6 +121,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // the pocket: every file dropped on the notch is an activity of its own (paths only, nothing is copied)
     var clearedFiles: [URL] = []
     var files: [URL] = []
+    var fileBookmarks: [URL: Data] = [:]       // finds a file again after it is renamed or moved
+    var bookmarkedID: [URL: UInt64] = [:]      // which file each bookmark was made of
+    var missingSince: [URL: Date] = [:]
+    var tPasteSweep = 0.0
+    var pocketLoaded = false                   // the saved pocket has been read
     var fileShown: URL?
     var fileInfo: [URL: String] = [:]
     var dragEntered = false, dragNear = false, dragActive = false, wasBtn = false, downChange = 0
@@ -180,13 +187,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static let autoBrightnessHeldKey = "autoBrightnessHeld"
     var darkLatched = false          // dark state with hysteresis: set below threshold, cleared above 1.2x
 
-    var notchW: CGFloat {
-        if let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea {
-            return screen.frame.width - l.width - r.width
-        }
-        return 180
+    // Measured once per screen: NSScreen asks the window server on every read of these areas, and the island's geometry is
+    // asked for many times each frame.
+    var notchSize: CGSize {
+        if let measured = measuredNotch { return measured }
+        var width: CGFloat = 180
+        if let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea { width = screen.frame.width - l.width - r.width }
+        let size = CGSize(width: width, height: max(screen.safeAreaInsets.top, 32))
+        measuredNotch = size
+        return size
     }
-    var notchH: CGFloat { max(screen.safeAreaInsets.top, 32) }
+    var notchW: CGFloat { notchSize.width }
+    var notchH: CGFloat { notchSize.height }
 
     // state of App+Activities.swift
     var dialWasOn = false
@@ -307,6 +319,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         if ProcessInfo.processInfo.environment["NI_NOSENSOR"] != nil { simLux = 1000 }     // test hook: ignore the real light sensor
+        FileLookup.shared.onChange = { [weak self] u in self?.fileLookedUp(u) }
         fileLoad()
         restoreTimer()
         view.onDragEnter = { [weak self] in self?.dragEntered = true }
@@ -380,5 +393,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         accessibilityLabels()
         let n0 = CFAbsoluteTimeGetCurrent()          // stagger the first polls so launch does not run every helper at once
         tMusic = n0 - 4; tAirPods = n0 - 25; tFiles = n0; tVolume = n0; tBattery = n0
+        tPasteSweep = n0 - 6 * 3600 + 60         // old pasted files are swept a minute in, after renamed ones have been found again
     }
 }

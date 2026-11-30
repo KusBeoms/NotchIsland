@@ -41,8 +41,30 @@ extension App {
         return url
     }
 
-    /// One of the files made from pasted text.
-    func isPasted(_ u: URL) -> Bool { u.deletingLastPathComponent().standardizedFileURL.path == pasteDirectory.standardizedFileURL.path }
+    /// One of the files made from pasted text. (By its path alone: this is asked about files on any drive.)
+    func isPasted(_ u: URL) -> Bool { u.deletingLastPathComponent().path == pasteDirectory.path }
+
+    /// A pasted file that has left the pocket is kept this long (it may be open somewhere), then goes to the Trash.
+    static let pastedKeep: TimeInterval = 7 * 24 * 3600
+
+    /// Pasted files leaving the pocket: their week starts now.
+    func stampPasted(_ urls: [URL]) {
+        for u in urls where isPasted(u) { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: u.path) }
+    }
+
+    /// Pasted text can be anything copied, passwords too: what is no longer in the pocket does not stay on disk for ever.
+    func sweepPasted(now: Date = Date()) {
+        guard pocketLoaded, demoShelf == nil,                    // never without knowing what is in the pocket (nor for a demo one)
+              let all = try? FileManager.default.contentsOfDirectory(at: pasteDirectory, includingPropertiesForKeys: [.contentModificationDateKey],
+                                                                     options: .skipsHiddenFiles) else { return }
+        // by name alone, whatever the pocket's path to it looks like: keeping one file too many is the safe mistake
+        let kept = Set((files + clearedFiles).map { $0.lastPathComponent })
+        for u in all where u.pathExtension == "txt" && !kept.contains(u.lastPathComponent) {
+            guard let changed = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                  now.timeIntervalSince(changed) >= Self.pastedKeep else { continue }
+            discardFile(u)
+        }
+    }
 
     /// The first line of a pasted file, for its card (only the beginning is read: it may be large).
     func pastedPreview(_ u: URL) -> String {
