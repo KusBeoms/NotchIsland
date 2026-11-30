@@ -848,3 +848,61 @@ assert(lineApp.shape == .activity && !lineApp.rowRevealed && lineApp.lastPlan?.r
 lineApp.privacy = PrivacyState(); lineApp.syncActivities(); lineApp.applyShape(); lineApp.refreshUI()
 assert(lineApp.lastPlan?.more == 0 && !lineApp.c.moreShown && lineApp.lastPlan?.row == [])
 print("One-line compact checks passed")
+
+// The dial: one to one with the fingers, still while they rest, a flick coasts onto an activity, a rubber band at the ends,
+// the island stays tall while it turns, and a click jumps.
+func swipe(_ app: App, _ dx: CGFloat, phase: Int64 = 0, momentum: Int64 = 0) {
+    let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: Int32(dx), wheel3: 0)!
+    cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+    cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: Double(dx))
+    cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+    cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+    cg.location = CGPoint(x: 200, y: NSScreen.screens[0].frame.height - 30)       // low in the view: over the dial
+    app.handleScroll(NSEvent(cgEvent: cg)!)
+}
+let turnApp = makeTestApp()
+turnApp.media = Media(title: "t", artist: "a", playing: true, duration: 100, elapsed: 1, readAt: Date(), storeID: "", bundleID: "com.apple.Music")
+turnApp.timer.startStopwatch(); turnApp.privacy = PrivacyState(mic: true, camera: false, micApps: []); turnApp.syncActivities()
+turnApp.selected = turnApp.acts[0]; turnApp.pinned = true; turnApp.applyShape(); turnApp.refreshUI()
+assert(turnApp.dialShown && turnApp.acts.count == 3 && turnApp.view.dial.position == 0)
+turnApp.view.dial.isHidden = true             // no screen to animate on here: the wheel arrives at once
+let step66 = App.dialStep
+// the sign that moves towards the next activity
+swipe(turnApp, 0, phase: 1); swipe(turnApp, 11, phase: 2)
+let onwards: CGFloat = turnApp.view.dial.position > 0.01 ? 1 : -1
+swipe(turnApp, -11, phase: 2)                                                   // back to the start
+assert(turnApp.dialTracking)
+for _ in 0..<3 { swipe(turnApp, 11 * onwards, phase: 2) }
+assert(abs(turnApp.view.dial.position - 33 / step66) < 0.01)                     // one to one
+turnApp.applyShape()                                                            // (the app's loop does this: `wake`)
+assert(turnApp.holdH == turnApp.tallestCard && turnApp.mainP.h.tgt >= turnApp.tallestCard - 0.5 && turnApp.scrollHolding)
+RunLoop.main.run(until: Date().addingTimeInterval(0.3)); turnApp.refreshUI()
+assert(abs(turnApp.view.dial.position - 33 / step66) < 0.01 && turnApp.dialTracking)   // nothing moves under resting fingers
+for _ in 0..<3 { swipe(turnApp, 11 * onwards, phase: 2) }                        // exactly one step further than the first...
+RunLoop.main.run(until: Date().addingTimeInterval(0.1))                         // ... and let go with the fingers still
+swipe(turnApp, 0, phase: 4)
+assert(!turnApp.dialTracking && turnApp.view.dial.position == 1 && turnApp.cardKind == turnApp.acts[1])
+swipe(turnApp, 40 * onwards, momentum: 1); swipe(turnApp, 0, momentum: 3)       // the system's momentum is not used
+assert(turnApp.view.dial.position == 1)
+// a flick carries on; the end gives like a rubber band
+swipe(turnApp, 0, phase: 1)
+for _ in 0..<4 { swipe(turnApp, 12 * onwards, phase: 2); RunLoop.main.run(until: Date().addingTimeInterval(0.008)) }
+swipe(turnApp, 0, phase: 4)
+assert(turnApp.view.dial.position == 2 && turnApp.cardKind == turnApp.acts[2])
+swipe(turnApp, 0, phase: 1)
+for _ in 0..<8 { swipe(turnApp, 20 * onwards, phase: 2) }
+assert(turnApp.view.dial.position > 2.2 && turnApp.view.dial.position < 2.8 && turnApp.dialIndex == 2)
+RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+swipe(turnApp, 0, phase: 4)
+assert(turnApp.view.dial.position == 2)
+assert(abs(App.rubberBand(-5, 2) + App.rubberBand(7, 2) - 2) < 0.001 && App.rubberBand(1.3, 2) == 1.3)
+// a click on the wheel turns there; a drag with the pointer is one to one too
+turnApp.dialTapped(-2)
+assert(turnApp.view.dial.position == 0 && turnApp.cardKind == turnApp.acts[0])
+turnApp.dialDragged(0, 0); turnApp.dialDragged(-step66 / 2, 1)
+assert(abs(turnApp.view.dial.position - 0.5) < 0.01)
+RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+turnApp.dialDragged(0, 2)
+turnApp.lastScrollAt = .distantPast; turnApp.applyShape()
+assert(!turnApp.scrollHolding && turnApp.holdH == 0)                              // then the island takes the card's size
+print("Dial feel checks passed")

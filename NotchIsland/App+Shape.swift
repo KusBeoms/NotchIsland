@@ -44,6 +44,7 @@ extension App {
             let was = shape
             shape = target
             if target != .peek && target != .pressed { rowRevealed = false }
+            if target != .expanded { dialTracking = false; dialCaptured = false }
             if target != .expanded && panel.isKeyWindow { releaseKeyboardFocus() }
             if target == .expanded { fileInfo.removeAll(); c.fileShown = nil }   // size / folder may have changed since it was last opened
             refreshUI()                                // wings/body change with the shape
@@ -99,12 +100,11 @@ extension App {
         var wake = false
         func aim(_ s: inout SpringV, _ t: CGFloat) { if abs(t - s.tgt) > 0.01 { s.tgt = t; wake = true } }
         let r = frame(for: shape)
-        // While you scroll, the invisible margin under the island keeps its old extent (the card itself shrinks to fit), so the
-        // pointer stays inside the window even when the next card is lower. It is let go a second after the last scroll.
+        // While the dial is turned the island keeps the height of its tallest card, so the wheel never moves under the
+        // fingers. It is let go a moment after the wheel comes to rest.
         if !scrollHolding { holdH = 0 }
-        let holdExtra = scrollHolding ? max(0, holdH - r.height) : 0
-        aim(&mainP.m, dialMargin + holdExtra)
-        aim(&mainP.x, r.minX); aim(&mainP.w, r.width); aim(&mainP.h, r.height)
+        aim(&mainP.m, dialMargin)
+        aim(&mainP.x, r.minX); aim(&mainP.w, r.width); aim(&mainP.h, max(r.height, holdH))
         aim(&mainP.band, bandTarget)
         updateEdgeWidths(r)
         if wake { atRest = false; link?.isPaused = false }

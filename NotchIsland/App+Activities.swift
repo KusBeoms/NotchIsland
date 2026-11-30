@@ -114,88 +114,157 @@ extension App {
     /// The dial is shown along the bottom of an open activity card when there is more than one activity to choose from.
     var dialShown: Bool { !hudActive && !dropping && note == nil && banner == nil && alertText == nil && acts.count >= 2 && cardKind != nil }
     var dialMargin: CGFloat { (shape == .expanded && dialShown) ? 62 : 0 }       // room under the island for the dial's ticks
-    var scrollHolding: Bool { dialShown && shape == .expanded && Date().timeIntervalSince(lastScrollAt) < 1.0 }
+    var scrollHolding: Bool { dialShown && shape == .expanded && (dialTracking || Date().timeIntervalSince(lastScrollAt) < 0.8) }
 
-    /// Two fingers sideways over the dial turn the wheel: it follows the fingers (and keeps going when they flick it), every tick
-    /// is a little magnet, the long ticks (the running activities) also tap the trackpad, and when it stops it settles on the
-    /// nearest activity.
+    // MARK: the dial
+    // It behaves like Apple's dials (the camera's zoom dial, a picker): the wheel follows the finger one to one and never
+    // moves by itself while touched; a flick coasts and comes to rest exactly on an activity; past the first or the last it
+    // gives like a rubber band; the trackpad ticks as each activity passes the mark.
+
+    /// Finger travel (and travel along the rim) from one activity to the next.
+    static let dialStep = DialView.gap * CGFloat(DialView.perMajor)
+
+    /// Two fingers sideways: the dial (or the HUD's slider, or the song position).
     func handleScroll(_ e: NSEvent) {
         if body == .note { c.noteView.scroll(by: -e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 10)); return }
-        guard e.hasPreciseScrollingDeltas, abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) else { return }   // sideways swipes only
+        guard e.hasPreciseScrollingDeltas else { return }
         let finger = e.isDirectionInvertedFromDevice ? e.scrollingDeltaX : -e.scrollingDeltaX     // fingers moving left < 0
+        if !e.momentumPhase.isEmpty && dialSwallow {                      // the wheel coasts by itself, not on the system's
+            if e.momentumPhase.contains(.ended) || e.momentumPhase.contains(.cancelled) { dialSwallow = false }
+            return
+        }
+        if e.phase.contains(.began) || e.phase.contains(.mayBegin) {
+            dialSwallow = false; dialCaptured = false
+            // a finger on a coasting wheel stops it (and lifting then settles it)
+            if shape == .expanded && dialShown && view.dial.isCoasting && overDial(e) { dialBegin(); dialCaptured = true }
+        }
+        if dialCaptured {                                                 // a swipe that began on the dial stays the dial's
+            guard shape == .expanded, dialShown else { dialCaptured = false; dialTracking = false; return }
+            if e.phase.contains(.ended) || e.phase.contains(.cancelled) {
+                dialCaptured = false; dialSwallow = true
+                dialRelease()
+            } else {
+                dialMove(finger)
+                if e.phase.isEmpty { dialReleaseSoon() }
+            }
+            return
+        }
+        guard abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) else { return }   // sideways swipes only
         if hudActive {                                                       // volume / brightness HUD: sideways = the slider
             hudDragged(min(1, max(0, hudValue + Float(finger) / 400)))
             return
         }
         guard shape == .expanded else { return }
         if lyricsVisible, let media = c.cards[.media], c.lyricsPane.frame.contains(media.convert(e.locationInWindow, from: nil)) { return }
-        guard dialShown, view.convert(e.locationInWindow, from: nil).y < view.bottomInset + 66 else {           // on the card itself
+        guard dialShown, overDial(e) else {                                  // on the card itself
             if cardKind == .media, let m = media, m.duration > 0 { scrubBy(finger / 450, m) }
             return
         }
-        let now = Date()
-        let fresh = e.phase == .began || e.phase == .mayBegin || now.timeIntervalSince(lastScrollAt) > 0.3
-        if fresh { dialPos = view.dial.position; dialLastTick = Int((dialPos * CGFloat(DialView.perMajor)).rounded()) }
-        lastScrollAt = now
-        holdH = max(holdH, mainP.h.cur, mainP.h.tgt)
-        let unit = DialView.gap * CGFloat(DialView.perMajor)
-        dialPos -= finger / (unit * 1.9)                                                       // fingers left: on to the next (and round again); a gentle ratio
-        turnDial()
+        guard e.momentumPhase.isEmpty else { return }                      // momentum from a swipe elsewhere does not turn it
+        dialBegin(); dialCaptured = true
+        dialMove(finger)
+        if e.phase.isEmpty { dialReleaseSoon() }                           // (a device without phases: gone quiet = let go)
+    }
+
+    /// Over the dial, or the lower part of the card just above it.
+    private func overDial(_ e: NSEvent) -> Bool { view.convert(e.locationInWindow, from: nil).y < view.bottomInset + 66 }
+
+    private func dialReleaseSoon() {
         dialSettle?.invalidate()
-        let t = Timer(timeInterval: 0.14, repeats: false) { [weak self] _ in self?.settleDial() }   // no more events (or momentum): settle
+        let t = Timer(timeInterval: 0.18, repeats: false) { [weak self] _ in
+            guard let s = self, s.dialCaptured else { return }
+            s.dialCaptured = false; s.dialRelease()
+        }
         RunLoop.main.add(t, forMode: .common); dialSettle = t
     }
 
-    /// Click and drag on the dial's ticks: the ticks follow the pointer one to one.
+    /// Click and drag on the dial: the same wheel, held by the pointer.
     func dialDragged(_ dx: CGFloat, _ phase: Int) {
         guard shape == .expanded, dialShown else { return }
-        lastScrollAt = Date()
         switch phase {
-        case 0:
-            dialSettle?.invalidate()
-            dialPos = view.dial.position; dialLastTick = Int((dialPos * CGFloat(DialView.perMajor)).rounded())
-            holdH = max(holdH, mainP.h.cur, mainP.h.tgt)
-        case 1:
-            dialPos -= dx / (DialView.gap * CGFloat(DialView.perMajor))
-            turnDial()
-        default:
-            settleDial()
+        case 0: dialBegin()
+        case 1: dialMove(dx)
+        default: dialRelease()
         }
     }
 
-    /// Shows the wheel where the fingers have it, pulled towards the nearest tick like a detent, and follows it with the card.
-    func turnDial() {
-        let per = CGFloat(DialView.perMajor)
-        let t = dialPos * per
-        let n = t.rounded(), f = t - n
-        let pulled = n + (f < 0 ? -1 : 1) * 0.5 * pow(min(2 * abs(f), 1), 2.0)       // it dwells on a tick, then slips to the next
-        view.dial.set(pulled / per, animated: false)
-        let tick = Int(n), perI = DialView.perMajor
-        if tick != dialLastTick {
-            // the little magnets on the ordinary ticks are silent; a tap on the trackpad only when the wheel catches on one of the
-            // long ticks, i.e. on a running activity (also when a quick turn skips past several ticks in one go)
-            let lo = min(tick, dialLastTick), hi = max(tick, dialLastTick)
-            let caught = (lo...hi).contains { $0 % perI == 0 && $0 != dialLastTick }
-            dialLastTick = tick
-            if caught, Date().timeIntervalSince(lastDialHaptic) > 0.03 {
-                lastDialHaptic = Date()
-                haptic(.levelChange)
-            }
-        }
-        let a = acts
-        guard !a.isEmpty else { return }
-        let idx = ((Int(dialPos.rounded()) % a.count) + a.count) % a.count          // endless: past the last comes the first
-        if a[idx] != cardKind { selected = a[idx]; wake() }
+    /// A click on the wheel (no drag) turns to the activity there.
+    func dialTapped(_ offset: CGFloat) {
+        dialTracking = false
+        guard shape == .expanded, dialShown else { return }
+        let target = Int(min(max((view.dial.position + offset).rounded(), 0), CGFloat(acts.count - 1)))
+        dialPos = CGFloat(target); lastScrollAt = Date()
+        view.dial.coast(to: CGFloat(target), velocity: 0)
+        if target != dialIndex { haptic(.alignment) }
+        dialIndex = target
+        dialShow(target)
     }
 
-    func settleDial() {
-        guard shape == .expanded, dialShown, !acts.isEmpty else { return }
-        let r = dialPos.rounded()
-        let idx = ((Int(r) % acts.count) + acts.count) % acts.count
-        dialPos = r
-        selected = acts[idx]
-        view.dial.set(r, animated: true)
+    private func dialBegin() {
+        view.dial.hold()
+        dialSettle?.invalidate()
+        dialTracking = true
+        dialPos = view.dial.position
+        dialIndex = Int(min(max(dialPos.rounded(), 0), CGFloat(max(acts.count - 1, 0))))
+        dialStart = dialIndex; dialPastEnd = false
+        dialSamples = [(CACurrentMediaTime(), dialPos)]
+        lastScrollAt = Date()
         wake()
+    }
+
+    /// The fingers moved by `finger` points.
+    private func dialMove(_ finger: CGFloat) {
+        lastScrollAt = Date()
+        holdH = max(holdH, tallestCard)           // turning: the island is as tall as it can get, so the wheel stays put
+        let now = CACurrentMediaTime(), end = CGFloat(max(acts.count - 1, 0))
+        dialPos -= finger / App.dialStep
+        dialSamples.append((now, dialPos))
+        while dialSamples.count > 2 && now - dialSamples[0].t > 0.1 { dialSamples.removeFirst() }
+        view.dial.set(App.rubberBand(dialPos, end), animated: false)
+        let index = Int(min(max(dialPos.rounded(), 0), end))
+        if index != dialIndex { dialIndex = index; haptic(.alignment); dialShow(index) }
+        let past = dialPos < -0.15 || dialPos > end + 0.15
+        if past && !dialPastEnd { haptic(.levelChange) }                  // one knock at the end
+        dialPastEnd = past
+    }
+
+    /// Past either end the wheel gives less and less, like a rubber band.
+    static func rubberBand(_ x: CGFloat, _ end: CGFloat) -> CGFloat {
+        func give(_ over: CGFloat) -> CGFloat { (1 - 1 / (over * 0.55 / 0.8 + 1)) * 0.8 }
+        if x < 0 { return -give(-x) }
+        if x > end { return end + give(x - end) }
+        return x
+    }
+
+    /// Let go: a flick carries on to where its speed takes it, a still finger settles on the nearest.
+    func dialRelease() {
+        dialTracking = false
+        dialSettle?.invalidate()
+        lastScrollAt = Date()
+        guard shape == .expanded, dialShown else { return }
+        var velocity: CGFloat = 0                                         // activities per second, over the last moments
+        if let first = dialSamples.first, let last = dialSamples.last, CACurrentMediaTime() - last.t < 0.07, last.t - first.t > 0.001 {
+            velocity = (last.pos - first.pos) / CGFloat(last.t - first.t)
+        }
+        // where a flick would coast to at Apple's fast deceleration (UIScrollView's `.fast`: speed x 0.1s)
+        var target = Int((dialPos + velocity * 0.1).rounded())
+        // a flick moves at least one in its direction
+        if abs(velocity) > 2, target == dialStart, (velocity > 0) == (dialPos > CGFloat(dialStart)) { target += velocity > 0 ? 1 : -1 }
+        target = min(max(target, 0), acts.count - 1)
+        dialPos = CGFloat(target); dialIndex = target
+        view.dial.coast(to: CGFloat(target), velocity: velocity)
+        dialShow(target)                                                  // the card goes straight there, not through the others
+    }
+
+    private func dialShow(_ index: Int) {
+        let a = acts
+        guard a.indices.contains(index), a[index] != cardKind else { return }
+        selected = a[index]; wake()
+    }
+
+    /// The tallest the open island can get while turning through the running activities.
+    var tallestCard: CGFloat {
+        (acts.map { notchH + expandedExtraFor(bodyFor($0)) }.max() ?? 0) * (1 + expandedSwell)
     }
 
     var cardKind: ActKind? { if let s = selected, acts.contains(s) { return s }; return acts.first }

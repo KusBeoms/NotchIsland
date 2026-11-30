@@ -22,7 +22,7 @@ struct SpringSpec: Equatable {
     static let unswell = SpringSpec(response: 0.32, damping: 0.90)
     static let lockSnap = SpringSpec(response: 0.28, damping: 0.50)   // pinned: snaps back like a sticker pressed on
     // what is inside it
-    static let dial = SpringSpec(response: 0.40, damping: 0.82)
+    static let dial = SpringSpec(response: 0.36, damping: 1)          // the wheel coasting onto an activity: no wobble
     static let travel = SpringSpec(response: 0.40, damping: 0.84)     // a picture or icon moving to a new place
     static let pop = SpringSpec(response: 0.28, damping: 0.55)        // a released button
 }

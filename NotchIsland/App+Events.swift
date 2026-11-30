@@ -80,7 +80,7 @@ extension App {
                                             (c.fViewB, "붙여넣은 글 크게 보기"), (c.fOpenB, "파일 열기"), (c.fRevealB, "Finder에서 보기"), (c.fRemoveB, "주머니에서 빼기")]
         for (b, t) in labels { b.setAccessibilityLabel(t); b.toolTip = t }
         view.dial.setAccessibilityLabel("활동 전환")
-        view.dial.toolTip = "드래그하거나 가로로 스크롤하여 활동 전환"
+        view.dial.toolTip = "가로로 스크롤하거나 끌거나 클릭하여 활동 전환"
         c.hBar.setAccessibilityLabel("볼륨 / 밝기")
         c.progress.setAccessibilityLabel("재생 위치")
     }

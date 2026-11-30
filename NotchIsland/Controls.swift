@@ -596,7 +596,7 @@ final class TimerRing: NSView {
 /// A wheel seen edge-on under the island. There is an invisible circle with its centre inside the island; the ticks stand on
 /// its rim and point outwards. The rim bulges out below the island in the middle and tucks back in behind the island at both
 /// ends, so the dial looks wrapped onto the island. (This view sits behind the island's black body, which hides the ends.)
-/// One long tick per live activity; the wheel goes round without an end, so the activities repeat on it.
+/// One long tick per live activity, from the first to the last, turning under a fixed pointer (see App+Activities).
 final class DialView: NSView {
     static let perMajor = 6                                  // minor ticks between two activities
     static let gap: CGFloat = 11                             // distance between ticks along the rim
@@ -610,6 +610,7 @@ final class DialView: NSView {
     private(set) var position: CGFloat = 0                   // in activities: 0 = the first, 1 = the second...
     private var spring = SpringV()
     private let driver = FrameDriver()
+    private let mark = CAShapeLayer()                        // the fixed pointer the wheel turns under, as on Apple's dials
     /// Light mode: dark ticks. Dark mode: light ticks. (Each tick also has an outline of the opposite colour, so it reads on
     /// any background without the screen having to be looked at.)
     var lightAppearance = false { didSet { if lightAppearance != oldValue { colour(); relayout() } } }
@@ -626,6 +627,13 @@ final class DialView: NSView {
             l.bounds = CGRect(x: 0, y: 0, width: 4.4, height: 14)
             layer?.addSublayer(l); ticks.append(l)
         }
+        let down = CGMutablePath()                                // a small triangle pointing down at the wheel
+        down.move(to: CGPoint(x: 0, y: 7)); down.addLine(to: CGPoint(x: 9, y: 7)); down.addLine(to: CGPoint(x: 4.5, y: 0)); down.closeSubpath()
+        mark.path = down
+        mark.bounds = CGRect(x: 0, y: 0, width: 9, height: 7)
+        mark.fillColor = NSColor.systemYellow.cgColor
+        mark.shadowColor = NSColor.black.cgColor; mark.shadowOpacity = 0.5; mark.shadowRadius = 1.5; mark.shadowOffset = .zero
+        layer?.addSublayer(mark)
         colour()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -647,13 +655,21 @@ final class DialView: NSView {
         return self
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// A click that did not drag: how far from the middle, in activities.
+    var onTap: ((CGFloat) -> Void)?
     private var lastX: CGFloat = 0
-    override func mouseDown(with event: NSEvent) { lastX = event.locationInWindow.x; onDrag?(0, 0) }
+    private var dragged = false
+    override func mouseDown(with event: NSEvent) { lastX = event.locationInWindow.x; dragged = false; onDrag?(0, 0) }
     override func mouseDragged(with event: NSEvent) {
         let x = event.locationInWindow.x
+        if !dragged && abs(x - lastX) <= 3 { return }
+        dragged = true
         onDrag?(x - lastX, 1); lastX = x
     }
-    override func mouseUp(with event: NSEvent) { onDrag?(0, 2) }
+    override func mouseUp(with event: NSEvent) {
+        if dragged { onDrag?(0, 2) }
+        else { onTap?((convert(event.locationInWindow, from: nil).x - geometry.body.midX) / (DialView.gap * CGFloat(DialView.perMajor))) }
+    }
 
     /// Moves the wheel to `t` (in activities). A finger turning it sets it directly; otherwise it springs there.
     func set(_ t: CGFloat, animated: Bool) {
@@ -662,16 +678,35 @@ final class DialView: NSView {
         if !animated || Motion.reduce || isHidden { jump(); return }
         if driver.running || (abs(position - t) <= 0.0008 && abs(spring.vel) <= 0.01) { return }
         spring.cur = position
-        let following = driver.start(in: self) { [weak self] dt, _ in
+        if !follow() { jump() }
+    }
+
+    var isCoasting: Bool { driver.running }
+
+    /// A finger on the wheel: it stops where it is.
+    func hold() { driver.stop(); spring.jump(position) }
+
+    /// Let go of with `velocity` (activities a second): it carries that speed on and slows down onto `t`.
+    func coast(to t: CGFloat, velocity: CGFloat) {
+        driver.stop()
+        guard !Motion.reduce, !isHidden else { set(t, animated: false); return }
+        spring.cur = position; spring.tgt = t
+        // only speed towards the target, and never so much that it would swing past
+        let way = t - position, most = abs(way) * 2 * .pi / SpringSpec.dial.response
+        spring.vel = way > 0 ? min(max(velocity, 0), most) : max(min(velocity, 0), -most)
+        if !follow() { set(t, animated: false) }
+    }
+
+    private func follow() -> Bool {
+        driver.start(in: self) { [weak self] dt, _ in
             guard let s = self else { return true }
-            s.spring.step(dt, SpringSpec.dial.stiffness, SpringSpec.dial.friction)       // a soft spring, a touch of overshoot
+            s.spring.step(dt, SpringSpec.dial.stiffness, SpringSpec.dial.friction)
             let done = abs(s.spring.cur - s.spring.tgt) < 0.0008 && abs(s.spring.vel) < 0.01
             if done { s.spring.snap() }
             s.position = s.spring.cur
             s.relayout()
             return done
         }
-        if !following { jump() }
     }
 
     private func relayout() {
@@ -684,13 +719,15 @@ final class DialView: NSView {
         let unit = CGFloat(per) * gap
         let first = Int(floor((position * unit - R * thetaMax) / gap)) - 1
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        mark.position = CGPoint(x: body.midX, y: body.minY - g + 9)
+        let end = max(count - 1, 0) * per                          // the wheel runs from the first activity to the last
         for (i, l) in ticks.enumerated() {
             let k = first + i
             let th = (CGFloat(k) * gap - position * unit) / R               // angle from straight down; ticks are spaced evenly on the rim
-            guard abs(th) < thetaMax else { l.isHidden = true; continue }
+            guard abs(th) < thetaMax, k >= 0, k <= end else { l.isHidden = true; continue }
             let n = CGPoint(x: sin(th), y: -cos(th))                        // outwards from the centre
             let edge = abs(th) / thetaMax                                   // 0 in the middle ... 1 where it tucks in
-            let major = ((k % per) + per) % per == 0                        // the wheel goes round: the activities repeat on it
+            let major = k % per == 0                                        // one long tick for each activity
             // the tick at the middle brightens as it arrives (not all at once half way)
             let chosen = major ? min(1, max(0, (0.6 - abs(CGFloat(k / per) - position)) / 0.2)) : 0
             let len = (major ? 22 : 12) * (1 - 0.3 * edge)

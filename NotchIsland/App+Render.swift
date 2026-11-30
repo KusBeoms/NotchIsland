@@ -42,8 +42,7 @@ extension App {
         let list = acts
         guard shownExpanded, shape == .expanded, let old, let new, old != new,
               let i = list.firstIndex(of: old), let j = list.firstIndex(of: new) else { return 0 }
-        let forward = (j - i + list.count) % list.count
-        return forward <= list.count - forward ? 1 : -1
+        return j > i ? 1 : -1
     }
 
     func refreshUI() {
@@ -81,11 +80,9 @@ extension App {
         updateLockBorder()
         if let k = cardKind, let i = acts.firstIndex(of: k) {           // the wheel follows the shown activity (and a finger on it)
             view.dial.count = acts.count
-            if Date().timeIntervalSince(lastScrollAt) > 0.6 {
-                // the wheel only ever turns the short way round to the shown activity (it may have been spun several times)
-                let n = CGFloat(acts.count)
-                let near = CGFloat(i) + n * ((view.dial.position - CGFloat(i)) / n).rounded()
-                dialPos = near; view.dial.set(near, animated: true)
+            if !dialTracking && Date().timeIntervalSince(lastScrollAt) > 0.6 {
+                // the wheel follows the shown activity
+                dialPos = CGFloat(i); view.dial.set(CGFloat(i), animated: true)
             }
         }
         let dialOn = shape == .expanded && dialShown

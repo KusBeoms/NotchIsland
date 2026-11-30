@@ -211,8 +211,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var holdH: CGFloat = 0                              // while scrolling the card never gets lower, so the pointer stays on the dial
     var lastScrollAt = Date.distantPast
     var dialPos: CGFloat = 0                            // where the fingers have turned the wheel, in activities (continuous)
-    var dialLastTick = 0
-    var lastDialHaptic = Date.distantPast
+    var dialTracking = false                            // fingers (or the pointer) on the wheel
+    var dialCaptured = false                            // a trackpad swipe that began on the dial
+    var dialSwallow = false                             // its momentum is not used: the wheel coasts by itself
+    var dialIndex = 0, dialStart = 0                    // the activity at the mark, and where this touch began
+    var dialPastEnd = false
+    var dialSamples: [(t: CFTimeInterval, pos: CGFloat)] = []      // the last moments, for the speed of a flick
     var dialSettle: Timer?
     let iconWing: CGFloat = 46                                       // space beside the notch for one icon
 
@@ -351,6 +355,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         c.hBar.onChange = { [weak self] v in self?.hudDragged(v) }
         c.progress.onScrub = { [weak self] f, final in self?.scrubbed(f, final: final) }
         view.dial.onDrag = { [weak self] dx, ph in self?.dialDragged(dx, ph) }
+        view.dial.onTap = { [weak self] offset in self?.dialTapped(offset) }
         view.onOpenSource = { [weak self] in    // on the lyrics the cover is a play / pause button; otherwise it opens the music app
             guard let s = self else { return }
             if s.lyricsVisible { s.playPauseTapped() } else { s.openSourceApp() }
