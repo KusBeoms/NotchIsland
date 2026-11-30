@@ -43,11 +43,61 @@ extension App {
         }
         for k in actOrder where gone(k) { if case .transfer = k { slotItems.removeValue(forKey: k) } }     // a transfer's views die with it
         actOrder.removeAll(where: gone)
-
+        rank()
     }
+
+    /// The pocket is one activity, however many files it holds. It shows the file last chosen (otherwise the newest).
+    var pocketShown: URL? {
+        if case .file(let u)? = selected, files.contains(u) { return u }
+        if let u = pocketFile, files.contains(u) { return u }
+        return files.last
+    }
+
+    private func sameActivity(_ a: ActKind, _ b: ActKind) -> Bool {
+        if case .file = a, case .file = b { return true }
+        return a == b
+    }
+
+    /// Smaller is more pressing: what is about to happen, then what was just looked at, then what is under way, then what
+    /// waits, and the pocket last.
+    func pressing(_ k: ActKind, now: Date = Date()) -> Int {
+        switch k {
+        case .timer where timer.finished || (timer.running && timer.mode == .countdown && timer.target - timer.elapsed <= 60): return 0
+        case .calendar where featuredEvent.map({ $0.start.timeIntervalSince(now) <= 5 * 60 }) == true: return 0
+        case .lowBattery: return 0
+        default: break
+        }
+        if let chosen, sameActivity(chosen.kind, k), now.timeIntervalSince(chosen.at) < 60 { return 1 }
+        switch k {
+        case .media: return media?.playing == true ? 2 : 3
+        case .timer: return timer.running ? 2 : 3
+        case .transfer: return 2
+        case .file: return 4
+        default: return 3
+        }
+    }
+
+    /// Orders what is running by how pressing it is (the later one first among equals). While a card is open the order
+    /// holds still, so that nothing changes places under the pointer; newcomers go to the end.
+    private func rank() {
+        var running = actOrder.filter { if case .file = $0 { return false }; return true }
+        if let u = pocketShown { running.append(.file(u)) }
+        let now = Date()
+        func key(_ k: ActKind) -> (Int, Int) { (pressing(k, now: now), -(actOrder.firstIndex(of: k) ?? 0)) }
+        let ranked = running.sorted { key($0) < key($1) }
+        guard shape == .expanded else { rankedOrder = ranked; return }
+        let held = rankedOrder.compactMap { old in running.first { sameActivity($0, old) } }
+        rankedOrder = held + ranked.filter { !held.contains($0) }
+    }
+
     var acts: [ActKind] {
-        var visible = Array(actOrder.suffix(5))
-        if let selected, actOrder.contains(selected), !visible.contains(selected), !visible.isEmpty { visible[0] = selected }
+        // the pocket's entry follows the file it shows now (which may have changed since the order was made)
+        let list = rankedOrder.compactMap { k -> ActKind? in
+            if case .file = k { return pocketShown.map { .file($0) } }
+            return k
+        }
+        var visible = Array(list.prefix(5))
+        if let selected, list.contains(selected), !visible.contains(selected), !visible.isEmpty { visible[visible.count - 1] = selected }
         return visible
     }
 
@@ -201,7 +251,7 @@ extension App {
     func expandedExtraFor(_ b: Body) -> CGFloat {
         switch b {
         case .media:  return 122
-        case .file: return 114
+        case .file: return files.count > 1 ? 150 : 114          // several files: a row of them to pick from
         case .drop: return 62
         case .alert: return Content.alertNeedsTwoLines(alertText ?? "") ? 56 : 38
         case .timer:  return 62

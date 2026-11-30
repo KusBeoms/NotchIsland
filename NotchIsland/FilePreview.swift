@@ -207,11 +207,30 @@ final class FilePreviewView: NSView {
         guard side > 0 else { return }
         picture.frame = bounds
         play.frame = bounds
+        if let badge {                                          // on the top right corner, over the edge
+            let w = max(13, ceil(badge.intrinsicContentSize.width) + 3)
+            badge.frame = NSRect(x: bounds.width - w + 4, y: -4, width: w, height: 13)
+        }
         if side != laidOutSize { laidOutSize = side; style() }
     }
 
     /// Look again at the next `setFile`, however recently the file was looked at.
     func recheck() { checkedAt = .distantPast }
+
+    /// How many files this tile stands for (a badge when more than one).
+    var count = 0 { didSet { if count != oldValue { updateBadge() } } }
+    private var badge: NSTextField?
+    private func updateBadge() {
+        guard count > 1 else { badge?.removeFromSuperview(); badge = nil; return }
+        if badge == nil {
+            let l = NSTextField(labelWithString: "")
+            l.font = .systemFont(ofSize: 9, weight: .bold); l.textColor = .black; l.alignment = .center
+            l.wantsLayer = true; l.layer?.backgroundColor = NSColor.white.cgColor; l.layer?.cornerRadius = 6.5
+            addSubview(l); badge = l
+        }
+        badge?.stringValue = "\(min(count, 99))"
+        needsLayout = true
+    }
 
     func setFile(_ url: URL) {
         guard representedURL != url || Date().timeIntervalSince(checkedAt) >= 3 else { return }

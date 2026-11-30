@@ -340,6 +340,8 @@ final class Content: Flip {
     let fOpenB = makeTextButton("열기", primary: true)
     let fRevealB = makeTextButton("Finder에서 보기")
     let fRemoveB = makeTextButton("빼기")
+    let pocketStrip = PocketStrip()                    // the other files of the pocket, when there is more than one
+    var pocketMany = false { didSet { if pocketMany != oldValue { cards[.file]?.needsLayout = true } } }
     // info body (see `Body.info`)
     let iIcon = NSImageView()
     let iTitle = makeLabel(15, .semibold, .white)
@@ -382,7 +384,7 @@ final class Content: Flip {
             .alert: [alertIcon, alertL],
             .airpods: [bAir, bRing, aTitle, aState, aBattery],
             .hud: [hIcon, hBar, hValue],
-            .file: [fIcon, fName, fSub, fViewB, fOpenB, fRevealB, fRemoveB],
+            .file: [fIcon, fName, fSub, fViewB, fOpenB, fRevealB, fRemoveB, pocketStrip],
             .info: [iIcon, iTitle, iSub, iTrail, iBar],
             .note: [noteView],
             .drop: [dropZone, dropIcon, dropHint],
@@ -405,7 +407,7 @@ final class Content: Flip {
     var all: [NSView] {
         [art, titleL, artistL, bodyEq, progress, elapsedL, remainL,
          prevB, playB, nextB, pauseB, cancelB, tLabel, tTime, alertL, bTitle, bPct, bGlyph, bAir, bRing, aTitle, aState, aBattery, hIcon, hBar]
-            + [fIcon, fName, fSub, fViewB, fOpenB, fRevealB, fRemoveB, lyricsPane, lyricsB, dropZone, dropIcon, dropHint]
+            + [fIcon, fName, fSub, fViewB, fOpenB, fRevealB, fRemoveB, pocketStrip, lyricsPane, lyricsB, dropZone, dropIcon, dropHint]
             + [iIcon, iTitle, iSub, iTrail, iBar, noteView, alertIcon, hValue]
     }
 
@@ -585,6 +587,7 @@ final class Content: Flip {
         let rx = first.frame.maxX + gap
         second.frame = NSRect(x: rx, y: by, width: max(0, fRemoveB.frame.minX - gap - rx), height: 30)
         if !fileIsPasted { fViewB.frame = first.frame }          // (not shown; keeps its place for when it fades in)
+        pocketStrip.frame = NSRect(x: pad, y: by + 30 + 8, width: max(0, w - 2 * pad), height: PocketStrip.height)
     }
 
     private func arrangeInfo(_ size: CGSize) {
@@ -640,6 +643,7 @@ final class Content: Flip {
             (fIcon, expanded && b == .file), (fName, expanded && b == .file), (fSub, expanded && b == .file),
             (fViewB, expanded && b == .file && fileIsPasted), (fOpenB, expanded && b == .file),
             (fRevealB, expanded && b == .file && !fileIsPasted), (fRemoveB, expanded && b == .file),
+            (pocketStrip, expanded && b == .file && pocketMany),
             (dropZone, expanded && b == .drop), (dropIcon, expanded && b == .drop), (dropHint, expanded && b == .drop),
             (iIcon, expanded && b == .info), (iTitle, expanded && b == .info), (iSub, expanded && b == .info),
             (iTrail, expanded && b == .info), (iBar, expanded && b == .info && infoShowsBar),

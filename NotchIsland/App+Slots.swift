@@ -25,14 +25,29 @@ extension App {
             return it
         }
         guard case .file(let u) = k else { return nil }
+        // the pocket: the file it shows, with how many it holds
         let icon = FilePreviewView()
         icon.setFile(u)
+        icon.count = files.count
         let tag = makeLabel(12, .semibold, fileTagColor(icon.kind), align: .center)
+        // as wide as its text ("XLSX" or "PAGES" need more than "PDF"), or as the count it may change to
+        tag.stringValue = "99개"
+        let countWidth = ceil(tag.fittingSize.width)
         tag.stringValue = icon.kind.tag(for: u)
-        // as wide as its text: "XLSX" or "PAGES" need more than "PDF"
-        let it = SlotItem(icon: icon, detail: tag, detailSize: CGSize(width: min(60, ceil(tag.fittingSize.width)), height: 16))
+        let it = SlotItem(icon: icon, detail: tag, detailSize: CGSize(width: min(60, max(countWidth, ceil(tag.fittingSize.width))), height: 16))
         slotItems[k] = it
+        showPocket(it, u)
         return it
+    }
+
+    /// The pocket's small views: the shown file, and how many there are once there is more than one.
+    private func showPocket(_ item: SlotItem, _ u: URL) {
+        guard let icon = item.icon as? FilePreviewView, let tag = item.detail as? NSTextField else { return }
+        icon.setFile(u)
+        icon.count = files.count
+        setText(tag, files.count > 1 ? "\(files.count)개" : icon.kind.tag(for: u))
+        let color = files.count > 1 ? NSColor(white: 1, alpha: 0.8) : fileTagColor(icon.kind)
+        if tag.textColor != color { tag.textColor = color }
     }
 
     /// The tag beside the notch in the kind's colour (its lighter shade reads well on black).
@@ -62,13 +77,7 @@ extension App {
     /// Updates what the small slot views show.
     func refreshSlots() {
         for (kind, item) in slotItems {
-            guard case .file(let url) = kind, let icon = item.icon as? FilePreviewView else { continue }
-            icon.setFile(url)
-            if let tag = item.detail as? NSTextField {
-                setText(tag, icon.kind.tag(for: url))
-                let color = fileTagColor(icon.kind)
-                if tag.textColor != color { tag.textColor = color }
-            }
+            if case .file(let url) = kind { showPocket(item, url) }
         }
         if let it = slotItem(.media), let art = it.icon as? ArtView, let eq = it.detail as? EqView {
             art.setImage(artwork); eq.color = artColor

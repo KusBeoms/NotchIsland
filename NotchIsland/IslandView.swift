@@ -122,7 +122,7 @@ final class IslandView: FileDragView {
         if !row.isHidden, row.alphaValue > 0.3, row.frame.contains(inContent) { return row.hitTest(inContent) }
         for card in content.cards.values {
             let p = card.convert(here, from: self)
-            for v in card.subviews.reversed() where (v is NSButton || v is LevelBar || v is ProgressBar) && !v.isHidden && v.alphaValue > 0.3 {
+            for v in card.subviews.reversed() where (v is NSButton || v is LevelBar || v is ProgressBar || v is PocketStrip) && !v.isHidden && v.alphaValue > 0.3 {
                 if v.frame.contains(p) { return v }
             }
         }

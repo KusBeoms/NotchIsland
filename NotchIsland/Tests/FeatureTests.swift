@@ -773,7 +773,8 @@ assert(lookup.facts(remote).exists)                                          // 
 let slowApp = makeTestApp()
 slowApp.fileAdd([remote]); slowApp.selected = .file(remote); slowApp.pinned = true; slowApp.refreshUI(); slowApp.applyShape()
 assert(Date().timeIntervalSince(askedAt) < 0.3 && news.isEmpty)              // nothing waited for the drive
-RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+let answerBy = Date().addingTimeInterval(8)           // (the answer may be slow to come on a busy Mac; it only has to come)
+while news.isEmpty && Date() < answerBy { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
 assert(news == [remote] && !lookup.facts(remote).exists)
 slowApp.fileLookedUp(remote)
 assert(!slowApp.c.fOpenB.isEnabled && slowApp.c.fSub.stringValue.hasPrefix("연결을 확인하세요"))
@@ -781,3 +782,47 @@ slowApp.fileRemove(remote)
 lookup.isSlow = wasSlow; lookup.read = wasRead; lookup.onChange = wasChange
 assert(!FileLookup.onOtherVolume(NSTemporaryDirectory()) && FileLookup.onOtherVolume("/Volumes/Share/a"))
 print("Slow drive checks passed")
+
+// The pocket is one activity, whatever it holds, and what runs comes before it: files never push anything off.
+let packDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ni-pack-\(getpid())")
+try! FileManager.default.createDirectory(at: packDir, withIntermediateDirectories: true)
+let packFiles = ["a.pdf", "b.docx", "c.zip", "d.png", "e.txt"].map { n -> URL in
+    let u = packDir.appendingPathComponent(n); try! "x".write(to: u, atomically: true, encoding: .utf8); return u
+}
+let packApp = makeTestApp()
+packApp.media = Media(title: "t", artist: "a", playing: true, duration: 100, elapsed: 1, readAt: Date(), storeID: "", bundleID: "com.apple.Music")
+packApp.syncActivities()
+packApp.fileAdd(packFiles); packApp.applyShape()
+assert(packApp.acts.count == 2 && packApp.acts[0] == .media && packApp.acts[1] == .file(packFiles[4]))      // the newest file shows
+assert(packApp.slotItem(.file(packFiles[4]))!.detailSize.width >= 24 && (packApp.slotItem(.file(packFiles[4]))!.detail as! NSTextField).stringValue == "5개")
+assert((packApp.slotItem(.file(packFiles[4]))!.icon as! FilePreviewView).count == 5)
+// a countdown about to end goes first, ahead of the music
+packApp.timer.startCountdown(minutes: 1); packApp.syncActivities(); packApp.applyShape()
+assert(packApp.acts[0] == .timer && packApp.acts[1] == .media)
+packApp.timer.reset(); packApp.syncActivities()
+// what was just looked at on an open card goes first for a while (but never ahead of something about to happen)
+packApp.selected = .file(packFiles[1]); packApp.pinned = true; packApp.applyShape(); packApp.refreshUI()
+assert(packApp.cardKind == .file(packFiles[1]) && packApp.body == .file)
+assert(packApp.acts.count == 2 && packApp.acts[0] == .media)                  // the order holds still while the card is open
+packApp.pinned = false; packApp.applyShape(); packApp.refreshUI()
+assert(packApp.acts[0] == .file(packFiles[1]) && packApp.acts[1] == .media)
+packApp.chosen = nil; packApp.syncActivities()
+assert(packApp.acts[0] == .media && packApp.acts[1] == .file(packFiles[1]))   // the pocket keeps showing the file last chosen
+// its card: a row of the files; a tap picks one, removing one moves on to the next and keeps the card open
+packApp.selected = .file(packFiles[1]); packApp.pinned = true; packApp.refreshUI(); packApp.applyShape(); packApp.refreshUI()
+packApp.c.cards[.file]!.needsLayout = true; packApp.c.cards[.file]!.layoutSubtreeIfNeeded(); packApp.c.pocketStrip.layoutSubtreeIfNeeded()
+assert(packApp.c.pocketMany && packApp.expandedExtra == 150 && packApp.c.pocketStrip.alphaValue == 1)
+assert(packApp.c.pocketStrip.shown == packFiles && packApp.c.pocketStrip.frame.minY > packApp.c.fRemoveB.frame.maxY)
+assert(packApp.c.pocketStrip.file(at: NSPoint(x: 2 * 32 + 10, y: 15)) == packFiles[2] && packApp.c.pocketStrip.file(at: NSPoint(x: 31, y: 15)) == nil)
+packApp.pickFile(packFiles[3])
+assert(packApp.cardKind == .file(packFiles[3]) && packApp.c.fName.stringValue == "d.png" && packApp.pinned)
+packApp.removeFileTapped()
+assert(packApp.files.count == 4 && packApp.pinned && packApp.cardKind == .file(packFiles[4]))
+// more than fit: the ones around the shown file, and "+N"
+packApp.fileAdd((0..<12).map { n -> URL in let u = packDir.appendingPathComponent("more\(n).txt"); try! "x".write(to: u, atomically: true, encoding: .utf8); return u })
+packApp.refreshUI(); packApp.c.pocketStrip.needsLayout = true; packApp.c.pocketStrip.layoutSubtreeIfNeeded()
+assert(packApp.c.pocketStrip.shown.count < packApp.files.count && packApp.c.pocketStrip.shown.contains(packFiles[4]))
+for u in packApp.files { packApp.fileRemove(u) }
+assert(packApp.acts == [.media])
+try? FileManager.default.removeItem(at: packDir)
+print("Pocket and priority checks passed")

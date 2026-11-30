@@ -16,9 +16,21 @@ extension App {
     }
     func fileRemove(_ u: URL) {
         stampPasted([u])
+        let at = files.firstIndex(of: u)
         files.removeAll { $0 == u }; slotItems.removeValue(forKey: .file(u))
         forgetBookmark(u)
+        // the pocket (and an open card) moves on to the file that took this one's place
+        let next = at.flatMap { files.isEmpty ? nil : files[min($0, files.count - 1)] }
+        if pocketFile == u { pocketFile = next }
+        if selected == .file(u) { selected = next.map { .file($0) } }
         syncActivities(); fileSave(); refreshUI()
+    }
+    /// A tap on one of the pocket's small tiles.
+    func pickFile(_ u: URL) {
+        guard files.contains(u) else { return }
+        selected = .file(u); pinned = true
+        haptic(.alignment)
+        refreshUI(); applyShape()
     }
     @objc func filesClear() {
         clearedFiles = files
@@ -81,6 +93,7 @@ extension App {
         files[i] = new
         if let k = actOrder.firstIndex(of: .file(old)) { actOrder[k] = .file(new) }
         if selected == .file(old) { selected = .file(new) }
+        if pocketFile == old { pocketFile = new }
         slotItems.removeValue(forKey: .file(old))              // its small views are made again, with the new name
         fileBookmarks[new] = fileBookmarks[old]
         forgetBookmark(old)
@@ -115,8 +128,10 @@ extension App {
     @objc func revealFileTapped() { if case .file(let u)? = cardKind { NSWorkspace.shared.activateFileViewerSelecting([u]) } }
     @objc func removeFileTapped() {
         guard case .file(let u)? = cardKind else { return }
-        fileRemove(u); pinned = false
+        fileRemove(u)
+        if files.isEmpty { pinned = false }    // (otherwise the card stays, on the next file)
         if isPasted(u) { discardFile(u) }      // our own copy of pasted text goes to the Trash (it can be taken back from there)
+        refreshUI(); applyShape()
     }
 
     func fileSubtitle(_ u: URL) -> String {

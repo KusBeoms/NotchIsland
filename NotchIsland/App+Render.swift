@@ -75,6 +75,7 @@ extension App {
                      track: b == .media ? (media.map { $0.title + "\u{1}" + $0.artist } ?? "") : "",
                      direction: slideDirection(from: shownKind, to: kind))
         shownKind = kind; shownExpanded = shape == .expanded
+        if shape == .expanded, let kind, b == bodyFor(kind) { chosen = (kind, Date()) }      // what is being looked at
         populate(c, bn: displayBanner, kind: kind)
         if shape == .expanded { let s = expandedSize(); c.prepareCard(size: CGSize(width: s.w - 2 * earRadius(s.h), height: s.h)) }
         updateLockBorder()
@@ -193,6 +194,10 @@ extension App {
         }
 
         // file card
+        if case .file(let u)? = kind {
+            c.pocketMany = files.count > 1
+            c.pocketStrip.set(files, current: u)
+        }
         if case .file(let u)? = kind, c.fileShown != u {
             c.fileShown = u
             c.fileIsPasted = isPasted(u)

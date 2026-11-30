@@ -114,7 +114,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var banner: BannerKind?
     // live activities, oldest first; at most 5 are shown (the oldest are dropped first)
     var actOrder: [ActKind] = []
-    var selected: ActKind?                     // which activity the expanded card shows
+    var rankedOrder: [ActKind] = []            // what the island shows: the pocket as one, the most pressing first
+    var selected: ActKind? {                   // which activity the expanded card shows
+        didSet { if case .file(let u)? = selected { pocketFile = u } }
+    }
+    var pocketFile: URL?                       // the file the pocket shows: the one last chosen
+    var chosen: (kind: ActKind, at: Date)?     // the activity last looked at on an open card: it goes first for a while
     var pressKind: ActKind?
     var airList: [AirPodsInfo] = []
     var bannerHideAt: Date?
@@ -337,6 +342,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             v.onPressMoved = { [weak self] in self?.pressMoved() }
             v.onDragFinished = { [weak self] u, taken in if taken { self?.fileRemove(u) } }   // taken out: it leaves the pocket (⌘ keeps it)
         }
+        c.pocketStrip.onPick = { [weak self] u in self?.pickFile(u) }
+        c.pocketStrip.onDragBegan = { [weak self] in self?.cancelPress() }
+        c.pocketStrip.onDragFinished = { [weak self] u, taken in if taken { self?.fileRemove(u) } }
         wire(c.fOpenB, #selector(openFileTapped)); wire(c.fViewB, #selector(viewFileTapped))
         wire(c.fRevealB, #selector(revealFileTapped)); wire(c.fRemoveB, #selector(removeFileTapped))
         c.hBar.onChange = { [weak self] v in self?.hudDragged(v) }
