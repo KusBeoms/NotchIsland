@@ -14,7 +14,13 @@ extension App {
         var right: ActKind?
         var rightDetail = false         // right slot shows the detail of the same activity (single activity)
         var row: [ActKind] = []         // additional activities inside the extended notch
+        var more = 0                    // how many are running but not shown ("+N")
     }
+
+    /// Room for the "+N" at the end of the right side.
+    static let moreWidth: CGFloat = 24
+    /// How many activities the two sides of the notch leave out (none while the row shows them).
+    var moreCount: Int { rowRevealed || acts.count < 2 ? 0 : max(0, rankedOrder.count - 2) }
 
     func makePlan() -> Plan {
         let a = acts
@@ -32,7 +38,8 @@ extension App {
         switch a.count {
         case 0:  return Plan()
         case 1:  return Plan(left: a[0], right: a[0], rightDetail: true)
-        default: return Plan(left: a[0], right: a[1], row: Array(a.dropFirst(2)))
+        // one line: the first on the left, the second on the right; the rest only while the pointer stays
+        default: return Plan(left: a[0], right: a[1], row: rowRevealed ? Array(a.dropFirst(2)) : [], more: moreCount)
         }
     }
 
@@ -55,7 +62,7 @@ extension App {
             case 0: let w = notchW + extra; return r(mid - w / 2, w, h)
             case 1: let w = notchW + 2 * wingWidth(a[0]) + extra; return r(mid - w / 2, w, h)
             default:
-                let wl = max(slotWing(a[0]), slotWing(a[1]))
+                let wl = max(slotWing(a[0]), slotWing(a[1]) + (moreCount > 0 ? App.moreWidth : 0))
                 let w = max(notchW + 2 * wl, compactRowWidth + 36) + extra
                 return r(mid - w / 2, w, h + compactRowHeight)
             }
@@ -85,8 +92,9 @@ extension App {
         }
     }
 
-    var compactRowHeight: CGFloat { acts.count >= 3 ? 42 : 0 }
+    var compactRowHeight: CGFloat { rowRevealed && acts.count >= 3 ? 42 : 0 }
     var compactRowWidth: CGFloat {
+        guard rowRevealed else { return 0 }
         let items = acts.dropFirst(2).compactMap { slotItem($0) }
         guard !items.isEmpty else { return 0 }
         return 28 + items.reduce(0) { $0 + $1.pillWidth } + 16 * CGFloat(max(items.count - 1, 0))

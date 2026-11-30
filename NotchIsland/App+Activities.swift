@@ -239,13 +239,17 @@ extension App {
         if case .file = k { return max(50, (slotItem(k)?.detailSize.width ?? 0) + 26) }
         switch k { case .timer, .calendar, .transfer: return 66; case .charging: return 58; case .lowBattery: return 62; case .airpods: return 44; default: return 50 }
     }
-    /// Charging and low battery show their percentage (not an icon) in the narrow slots beside the notch.
-    func showsPercent(_ k: ActKind) -> Bool { k == .charging || k == .lowBattery }
+    /// What stands for an activity that has one side of the notch: its time or number where that says more than its icon.
+    func showsDetail(_ k: ActKind) -> Bool {
+        switch k { case .timer, .calendar, .transfer, .charging, .lowBattery: return true; default: return false }
+    }
     func slotView(_ k: ActKind) -> (view: NSView, size: CGSize) {
         guard let it = slotItem(k) else { return (NSView(), .zero) }
-        return showsPercent(k) ? (it.detail, it.detailSize) : (it.icon, CGSize(width: 24, height: 24))
+        return showsDetail(k) ? (it.detail, it.detailSize) : (it.icon, CGSize(width: 24, height: 24))
     }
-    func slotWing(_ k: ActKind) -> CGFloat { showsPercent(k) ? 58 : iconWing }     // room beside the notch for that slot
+    func slotWing(_ k: ActKind) -> CGFloat {                       // room beside the notch for that slot
+        showsDetail(k) ? (slotItem(k)?.detailSize.width ?? 38) + 20 : iconWing
+    }
     var bannerWing: CGFloat { if case .airpods? = displayBanner { return 42 }; return 110 }       // AirPods: just the icon and the ring
     var expandedExtra: CGFloat { expandedExtraFor(body) }
     func expandedExtraFor(_ b: Body) -> CGFloat {

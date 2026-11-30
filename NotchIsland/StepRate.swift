@@ -101,6 +101,8 @@ enum AlertTiming {
 enum HoverDwell {
     static let dwell: TimeInterval = 0.03
     static let tickAfter: TimeInterval = 0.12
+    /// A longer stay shows the row of the third and later activities (brushing past does not).
+    static let rowAfter: TimeInterval = 0.25
     /// How long a hover lasts past the last look at the pointer (it is looked at again well before that).
     static let hold: TimeInterval = 0.25
 

@@ -43,6 +43,7 @@ extension App {
         if target != shape {
             let was = shape
             shape = target
+            if target != .peek && target != .pressed { rowRevealed = false }
             if target != .expanded && panel.isKeyWindow { releaseKeyboardFocus() }
             if target == .expanded { fileInfo.removeAll(); c.fileShown = nil }   // size / folder may have changed since it was last opened
             refreshUI()                                // wings/body change with the shape
@@ -58,6 +59,14 @@ extension App {
             case .expanded:       mainP.shadow?.depth = .floating
             default:              mainP.shadow?.depth = .flat
             }
+        }
+        // a longer stay on the island lets the third and later activities down
+        let reveal = (shape == .peek || shape == .pressed) && acts.count >= 3
+            && hoverEnteredAt.map({ Date().timeIntervalSince($0) >= HoverDwell.rowAfter }) == true
+        if reveal != rowRevealed {
+            rowRevealed = reveal
+            spring(.compact)
+            refreshUI()
         }
         let onNotch = overRealNotch
         if !onNotch && !pinClosing { swellSuppressed = false }

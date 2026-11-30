@@ -794,7 +794,7 @@ packApp.media = Media(title: "t", artist: "a", playing: true, duration: 100, ela
 packApp.syncActivities()
 packApp.fileAdd(packFiles); packApp.applyShape()
 assert(packApp.acts.count == 2 && packApp.acts[0] == .media && packApp.acts[1] == .file(packFiles[4]))      // the newest file shows
-assert(packApp.slotItem(.file(packFiles[4]))!.detailSize.width >= 24 && (packApp.slotItem(.file(packFiles[4]))!.detail as! NSTextField).stringValue == "5개")
+assert((packApp.slotItem(.file(packFiles[4]))!.detail as! NSTextField).stringValue == "TXT")                 // its type; the count is the badge
 assert((packApp.slotItem(.file(packFiles[4]))!.icon as! FilePreviewView).count == 5)
 // a countdown about to end goes first, ahead of the music
 packApp.timer.startCountdown(minutes: 1); packApp.syncActivities(); packApp.applyShape()
@@ -826,3 +826,25 @@ for u in packApp.files { packApp.fileRemove(u) }
 assert(packApp.acts == [.media])
 try? FileManager.default.removeItem(at: packDir)
 print("Pocket and priority checks passed")
+
+// Compact: always one line, the first activity left and the second right, each by what says most about it, and "+N" for the
+// rest. Only a longer stay of the pointer lets them down in a row.
+let lineApp = makeTestApp()
+lineApp.timer.startStopwatch(); lineApp.media = Media(title: "t", artist: "a", playing: true, duration: 100, elapsed: 1, readAt: Date(), storeID: "", bundleID: "com.apple.Music")
+lineApp.privacy = PrivacyState(mic: true, camera: false, micApps: ["Zoom"]); lineApp.syncActivities(); lineApp.applyShape(); lineApp.refreshUI()
+assert(lineApp.shape == .activity && lineApp.acts.count == 3 && lineApp.acts.last == .privacy)
+assert(lineApp.lastPlan?.row == [] && lineApp.lastPlan?.more == 1 && lineApp.compactRowHeight == 0)
+assert(lineApp.frame(for: .activity).height == lineApp.compactH && lineApp.c.moreL.stringValue == "+1" && lineApp.c.moreShown)
+let timerSide = lineApp.acts[0] == .timer ? lineApp.c.leftView : lineApp.c.rightView
+assert(timerSide === lineApp.slotItems[.timer]!.detail)                       // the timer shows its time, not its ring
+lineApp.hoverUntil = Date().addingTimeInterval(5); lineApp.hoverEnteredAt = Date(); lineApp.applyShape()
+assert(lineApp.shape == .peek && !lineApp.rowRevealed)                         // a short stay: no row yet
+lineApp.hoverEnteredAt = Date().addingTimeInterval(-1); lineApp.applyShape()
+assert(lineApp.rowRevealed && lineApp.lastPlan?.row == [.privacy] && lineApp.lastPlan?.more == 0 && !lineApp.c.moreShown)
+assert(lineApp.frame(for: .peek).height > lineApp.compactH + 40)
+lineApp.hoverUntil = .distantPast; lineApp.hoverEnteredAt = nil; lineApp.applyShape()
+assert(lineApp.shape == .activity && !lineApp.rowRevealed && lineApp.lastPlan?.row == [])
+// two: one each side, nothing hidden
+lineApp.privacy = PrivacyState(); lineApp.syncActivities(); lineApp.applyShape(); lineApp.refreshUI()
+assert(lineApp.lastPlan?.more == 0 && !lineApp.c.moreShown && lineApp.lastPlan?.row == [])
+print("One-line compact checks passed")

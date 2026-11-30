@@ -172,11 +172,14 @@ extension App {
         if left { hoverUntil = min(hoverUntil, now.addingTimeInterval(HoverDwell.leaveGrace)) }
         applyShape()
         wake()
-        // what only time brings about happens on time, not at a later tick: the dwell being met, a left hover ending
+        // what only time brings about happens on time, not at a later tick: the dwell being met (and the longer one that
+        // lets the row down), a left hover ending
         guard entered || left else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (entered ? HoverDwell.dwell : HoverDwell.leaveGrace) + 0.002) { [weak self] in
-            guard let self else { return }
-            self.trackHover(Date()); self.applyShape()
+        for wait in entered ? [HoverDwell.dwell, HoverDwell.rowAfter] : [HoverDwell.leaveGrace] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait + 0.002) { [weak self] in
+                guard let self else { return }
+                self.trackHover(Date()); self.applyShape()
+            }
         }
     }
 

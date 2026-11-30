@@ -234,6 +234,8 @@ final class Content: Flip {
     var ending = false               // everything is going away: fade slowly
     var leftView: NSView?            // slot views drawn beside the notch (managed by App)
     var rightView: NSView?
+    let moreL = makeLabel(11, .semibold, NSColor(white: 1, alpha: 0.65), align: .center)     // "+N": running but not shown
+    var moreShown = false { didSet { if moreShown != oldValue { needsLayout = true } } }
     var departingLeft: [NSView] = [], departingRight: [NSView] = []    // fading out: they still ride on their edge meanwhile
     var rightSize = CGSize(width: 24, height: 24)
     var leftSize = CGSize(width: 24, height: 24)
@@ -390,8 +392,9 @@ final class Content: Flip {
             .drop: [dropZone, dropIcon, dropHint],
         ]
         for (kind, views) in contents { for v in views { cards[kind]!.addSubview(v) } }
-        for v in [bTitle, bPct, bGlyph] { addSubview(v) }
+        for v in [bTitle, bPct, bGlyph, moreL] { addSubview(v) }
         for v in all { v.alphaValue = 0 }
+        moreL.alphaValue = 0
         cards[.media]!.arrange = { [unowned self] in arrangeMedia($0) }
         cards[.timer]!.arrange = { [unowned self] in arrangeTimer($0) }
         cards[.alert]!.arrange = { [unowned self] in arrangeAlert($0) }
@@ -467,10 +470,12 @@ final class Content: Flip {
         func left(_ v: NSView, _ size: CGSize) {
             v.frame = NSRect(x: x0 + leftInset, y: (bandH - size.height) / 2, width: size.width, height: size.height)
         }
+        let tail: CGFloat = moreShown ? App.moreWidth : 0           // the "+N" sits outside the right view
         func right(_ v: NSView, _ size: CGSize) {
             let inset = 14 + ((size.width > tile ? m + 6 : m) - 14) * t
-            v.frame = NSRect(x: x0 + w - inset - size.width, y: (bandH - size.height) / 2, width: size.width, height: size.height)
+            v.frame = NSRect(x: x0 + w - inset - size.width - tail, y: (bandH - size.height) / 2, width: size.width, height: size.height)
         }
+        moreL.frame = NSRect(x: x0 + w - (14 + (m - 14) * t) - App.moreWidth + 2, y: (bandH - 14) / 2, width: App.moreWidth, height: 14)
         if let leftView { left(leftView, leftSize) }
         if let rightView { right(rightView, rightSize) }
         for v in departingLeft where v.superview === self { left(v, v.frame.size) }

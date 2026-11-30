@@ -25,29 +25,16 @@ extension App {
             return it
         }
         guard case .file(let u) = k else { return nil }
-        // the pocket: the file it shows, with how many it holds
+        // the pocket: the file it shows, with how many it holds on a badge
         let icon = FilePreviewView()
         icon.setFile(u)
         icon.count = files.count
         let tag = makeLabel(12, .semibold, fileTagColor(icon.kind), align: .center)
-        // as wide as its text ("XLSX" or "PAGES" need more than "PDF"), or as the count it may change to
-        tag.stringValue = "99개"
-        let countWidth = ceil(tag.fittingSize.width)
         tag.stringValue = icon.kind.tag(for: u)
-        let it = SlotItem(icon: icon, detail: tag, detailSize: CGSize(width: min(60, max(countWidth, ceil(tag.fittingSize.width))), height: 16))
+        // as wide as its text: "XLSX" or "PAGES" need more than "PDF"
+        let it = SlotItem(icon: icon, detail: tag, detailSize: CGSize(width: min(60, ceil(tag.fittingSize.width)), height: 16))
         slotItems[k] = it
-        showPocket(it, u)
         return it
-    }
-
-    /// The pocket's small views: the shown file, and how many there are once there is more than one.
-    private func showPocket(_ item: SlotItem, _ u: URL) {
-        guard let icon = item.icon as? FilePreviewView, let tag = item.detail as? NSTextField else { return }
-        icon.setFile(u)
-        icon.count = files.count
-        setText(tag, files.count > 1 ? "\(files.count)개" : icon.kind.tag(for: u))
-        let color = files.count > 1 ? NSColor(white: 1, alpha: 0.8) : fileTagColor(icon.kind)
-        if tag.textColor != color { tag.textColor = color }
     }
 
     /// The tag beside the notch in the kind's colour (its lighter shade reads well on black).
@@ -77,7 +64,14 @@ extension App {
     /// Updates what the small slot views show.
     func refreshSlots() {
         for (kind, item) in slotItems {
-            if case .file(let url) = kind { showPocket(item, url) }
+            guard case .file(let url) = kind, let icon = item.icon as? FilePreviewView else { continue }
+            icon.setFile(url)
+            icon.count = files.count
+            if let tag = item.detail as? NSTextField {
+                setText(tag, icon.kind.tag(for: url))
+                let color = fileTagColor(icon.kind)
+                if tag.textColor != color { tag.textColor = color }
+            }
         }
         if let it = slotItem(.media), let art = it.icon as? ArtView, let eq = it.detail as? EqView {
             art.setImage(artwork); eq.color = artColor
@@ -147,20 +141,29 @@ extension App {
                 v.fade(to: 1, duration: 0.3, delay: host === rowView ? 0.12 : 0.04, timing: Motion.appear, from: entering ? 0 : nil)
             }
         }
+        // a time or a number reads from the notch outwards on the side it is given
+        func align(_ v: NSView, _ a: NSTextAlignment) {
+            if let l = v as? NSTextField, l.alignment != .center, l.alignment != a { l.alignment = a }
+        }
         if let lk = plan.left, let it = slotItem(lk) {
-            // a single activity: icon on the left, detail on the right. Several: the compact view (icon, or % for charging)
+            // a single activity: icon on the left, detail on the right. Several: one view each (see `slotView`)
             let v = plan.rightDetail ? (view: it.icon, size: CGSize(width: 24, height: 24)) : slotView(lk)
             c.leftView = v.view; c.leftSize = v.size
+            align(v.view, .left)
             use(v.view, in: c)
         } else { c.leftView = nil }
         if let rk = plan.right, let it = slotItem(rk) {
             let v = plan.rightDetail ? (view: it.detail, size: it.detailSize) : slotView(rk)
             c.rightView = v.view; c.rightSize = v.size
+            align(v.view, .right)
             use(v.view, in: c)
         } else { c.rightView = nil }
         let pitems = plan.row.compactMap { slotItem($0) }
-        for it in pitems { use(it.icon, in: rowView); use(it.detail, in: rowView) }
+        for it in pitems { align(it.detail, .right); use(it.icon, in: rowView); use(it.detail, in: rowView) }
         showRow(pitems)
+        if plan.more > 0 { setText(c.moreL, "+\(plan.more)") }
+        c.moreShown = plan.more > 0
+        fade(c.moreL, to: plan.more > 0 ? 1 : 0)
         c.needsLayout = true
         let nowIDs = Set(now.map { ObjectIdentifier($0) })
         let stale = usedViews.filter { !nowIDs.contains(ObjectIdentifier($0)) }

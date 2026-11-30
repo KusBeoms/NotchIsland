@@ -120,6 +120,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     var pocketFile: URL?                       // the file the pocket shows: the one last chosen
     var chosen: (kind: ActKind, at: Date)?     // the activity last looked at on an open card: it goes first for a while
+    var rowRevealed = false                    // the pointer has stayed: the third and later activities hang below
     var pressKind: ActKind?
     var airList: [AirPodsInfo] = []
     var bannerHideAt: Date?
