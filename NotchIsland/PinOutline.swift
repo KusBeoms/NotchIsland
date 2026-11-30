@@ -17,7 +17,8 @@ enum PinOutlineState: Equatable {
 /// and all of it runs left to right: the dashes flow that way, stream in that way, and zip shut (and open) that way.
 final class PinOutline {
     let window: NSPanel
-    var onSnap: (() -> Void)?
+    /// After a pinning tap: when the closing line clicks shut (media time). nil once something else took over before that.
+    private(set) var snapAt: CFTimeInterval?
     private(set) var state: PinOutlineState = .hidden
     private let root = CALayer()                   // fades the whole outline
     private let dashes = CAShapeLayer()            // the flowing dashed line
@@ -30,6 +31,7 @@ final class PinOutline {
     private static let dash: CGFloat = 6
     static let flowPeriod: CFTimeInterval = 0.4                   // one period in 0.4s: 35pt a second, rightwards
     private static let width: CGFloat = 4                          // half of it shows beside the island (the rest is under it)
+    static let zipDuration: CFTimeInterval = 0.26                  // a tap to pin: the line closes in this long, then 착
 
     /// The dash pattern `closed` of the way from separate dashes (0) to one line (1).
     static func pattern(closed: CGFloat) -> [NSNumber] {
@@ -123,6 +125,7 @@ final class PinOutline {
         let old = state
         state = next
         generation += 1
+        cancelSnap()                                  // let go of before it closed: no 착
         let wasSolid = old == .locked || old == .loosening
         if next == .hidden {
             if tapped && wasSolid {                  // unpinned with the pointer already gone: zip open, then fade
@@ -155,8 +158,9 @@ final class PinOutline {
             tense(Self.width)
             if tapped {                                  // the dashes stretch and a solid line zips along them: 착
                 flow(true)
-                zip(duration: 0.26)
-                morph(to: 1, duration: 0.24, timing: CAMediaTimingFunction(controlPoints: 0.5, 0, 0.9, 0.6)) { [weak self] in self?.snap() }
+                zip(duration: Self.zipDuration)
+                snap(at: CACurrentMediaTime() + Self.zipDuration)
+                morph(to: 1, duration: 0.24, timing: CAMediaTimingFunction(controlPoints: 0.5, 0, 0.9, 0.6)) { [weak self] in self?.flow(false) }
             } else {                                     // back after Mission Control and the like: quietly
                 setSeal(0, 1, opacity: 1)
                 morph(to: 1, duration: 0.2, timing: Motion.ease) { [weak self] in self?.flow(false) }
@@ -170,6 +174,7 @@ final class PinOutline {
     func hideNow() {
         state = .hidden
         generation += 1
+        snapAt = nil
         for l in [root, flash, dashes, seal] { l.removeAllAnimations() }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         root.opacity = 0
@@ -324,10 +329,11 @@ final class PinOutline {
         dashes.add(a, forKey: "flow")
     }
 
-    /// 착: the line has closed. It stops, thickens for an instant with a flash of light, and lets the island settle.
-    private func snap() {
-        flow(false)
-        onSnap?()
+    /// 착: as the line closes it thickens for an instant with a flash of light (the island settles then too, see animTick).
+    /// Booked ahead together with the closing, so the render server goes straight from one into the other: started from the
+    /// closing's completion block it came late, and everything on screen stood still for three frames (50ms) first.
+    private func snap(at time: CFTimeInterval) {
+        snapAt = time
         guard !Motion.reduce else { return }
         for l in [dashes, seal] {
             let pulse = CAKeyframeAnimation(keyPath: "lineWidth")
@@ -335,11 +341,21 @@ final class PinOutline {
             pulse.keyTimes = [0, 0.2, 0.6, 1]
             pulse.timingFunctions = [Motion.appear, Motion.ease, Motion.ease]
             pulse.duration = 0.34
+            pulse.beginTime = l.convertTime(time, from: nil)
             l.add(pulse, forKey: "snap")
         }
         let spread = CABasicAnimation(keyPath: "lineWidth"); spread.fromValue = Self.width; spread.toValue = 18
         let fadeOut = CABasicAnimation(keyPath: "opacity"); fadeOut.fromValue = 0.5; fadeOut.toValue = 0
         let burst = CAAnimationGroup(); burst.animations = [spread, fadeOut]; burst.duration = 0.45; burst.timingFunction = Motion.appear
+        burst.beginTime = flash.convertTime(time, from: nil)
         flash.add(burst, forKey: "snap")
+    }
+
+    /// Takes back a 착 that has not happened yet (one already playing is left to finish).
+    private func cancelSnap() {
+        if let time = snapAt, time > CACurrentMediaTime() {
+            for l in [flash, dashes, seal] { l.removeAnimation(forKey: "snap") }
+        }
+        snapAt = nil
     }
 }

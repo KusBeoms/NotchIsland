@@ -100,9 +100,7 @@ extension App {
         if state != .locked && state != .loosening { pinClosing = false }         // hidden or let go meanwhile
         if pinOutline == nil {
             guard state != .hidden else { return }
-            let outline = PinOutline()
-            outline.onSnap = { [weak self] in self?.pinSnapped() }
-            pinOutline = outline
+            pinOutline = PinOutline()
         }
         guard let outline = pinOutline else { return }
         if state != .hidden {
@@ -129,12 +127,19 @@ extension App {
         haptic(.levelChange)
         pinTaps += 1
         updateLockBorder(tapped: true)
-        if pinClosing {                                  // (in case the closing never reports back)
-            let tap = pinTaps
+        if pinClosing {
+            link?.isPaused = false                       // animTick watches for the frame in which the line closes
+            let tap = pinTaps                            // (in case that frame never comes)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 if self?.pinTaps == tap { self?.releasePinSwell() }
             }
-        }
+        } else if locked { haptic(.alignment) }          // Reduce Motion: nothing zips shut, it is pinned at once
+    }
+
+    /// Asked for every animation frame (`time`: when that frame will be on screen): the island lets go in the very frame
+    /// the closing line clicks shut, so the two move as one.
+    func pinSnapIfClosed(by time: CFTimeInterval) {
+        if pinClosing, let closes = pinOutline?.snapAt, time >= closes { pinSnapped() }
     }
 
     /// 착: as the line closes the island lets go of its swell and snaps down into its pinned size.

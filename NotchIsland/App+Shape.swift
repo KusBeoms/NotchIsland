@@ -122,6 +122,7 @@ extension App {
     }
 
     @objc func animTick(_ l: CADisplayLink) {
+        pinSnapIfClosed(by: l.targetTimestamp + l.duration)     // what is drawn here is on screen a frame after the target
         let dt = frameDelta(l, &lastFrame)
         let p = mainP!
         if Motion.reduce { p.snap() } else { p.step(dt, stiffness, damping) }
@@ -133,7 +134,7 @@ extension App {
         if done { p.snap() }
         applyGeometry()
         atRest = done
-        if done { l.isPaused = true; lastFrame = nil }
+        if done && !pinClosing { l.isPaused = true; lastFrame = nil }      // (the swelled island rests while the line closes)
     }
 
     /// Puts what the springs say on screen, all in one transaction: the island, its shadow, the pin outline and what rides

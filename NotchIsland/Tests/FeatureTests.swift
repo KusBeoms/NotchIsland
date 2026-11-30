@@ -544,7 +544,12 @@ pinApp.pressEnded(inside: true); pinApp.applyShape()
 assert(pinApp.locked && pinApp.pinOutlineState == .locked && pinApp.pinOutline?.state == .locked)
 if !Motion.reduce {
     assert(pinApp.pinClosing && pinApp.expandedSwell == App.swellClosing)       // taut while the line closes
-    pinApp.pinSnapped()                                                          // 착
+    // 착 is booked for the moment the line closes, not left to a completion block (that left everything still first)
+    let closes = pinApp.pinOutline!.snapAt!, now = CACurrentMediaTime()
+    assert(closes > now && closes - now <= PinOutline.zipDuration)
+    pinApp.pinSnapIfClosed(by: closes - 1.0 / 60)                                // the frame before: still taut
+    assert(pinApp.pinClosing && pinApp.expandedSwell == App.swellClosing)
+    pinApp.pinSnapIfClosed(by: closes)                                           // 착, in the frame the line closes
 }
 assert(!pinApp.pinClosing && pinApp.swellSuppressed && pinApp.expandedSwell == 0)
 assert(!pinApp.dismissIsland())
@@ -577,6 +582,13 @@ pinApp.missionControl = true; pinApp.refreshUI()
 assert(pinApp.pinOutline?.state == .hidden)
 pinApp.missionControl = false; pinApp.refreshUI(); pinApp.applyShape()
 assert(pinApp.pinOutline?.state == .locked)
+if !Motion.reduce {
+    pinApp.togglePin(); pinApp.togglePin()                                       // let go and pin again ...
+    assert(pinApp.locked && pinApp.pinOutline?.snapAt != nil)
+    pinApp.pressBegan()                                                          // ... pressed again before the line closed
+    assert(pinApp.pinOutline?.state == .loosening && pinApp.pinOutline?.snapAt == nil)     // the 착 is taken back
+    pinApp.cancelPress()
+}
 pinApp.togglePin(); assert(pinApp.dismissIsland()); onNotch = false; pinApp.applyShape()
 assert(pinApp.pinOutlineState == .hidden && pinApp.pinOutline?.state == .hidden && pinApp.expandedSwell == 0)
 // the outline is one line, left screen edge to right screen edge round the island, and the dash pattern keeps its period
