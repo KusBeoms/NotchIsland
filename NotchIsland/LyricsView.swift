@@ -335,8 +335,32 @@ final class LyricsCreditsView: Flip {
 
 /// Text stays at a fixed width; only the viewport moves. No NSView frame animations can be cancelled by layout.
 final class LyricsPanelView: Flip {
+    /// What the pane says when there are no lyrics to show: why, and what (if anything) can be done about it.
+    struct Notice: Equatable {
+        var symbol: String?          // nil: something is under way, a spinner takes its place
+        var title: String
+        var detail: String
+        var canRequest = false       // "가사 불러오기": have Music fetch them
+    }
+    static func notice(for state: LyricsState) -> Notice? {
+        switch state {
+        case .idle, .loading: return Notice(symbol: nil, title: "가사 준비 중…", detail: "잠시만 기다려 주세요")
+        case .notFetched: return Notice(symbol: "quote.bubble", title: "음악 앱에서 가사를 열어 주세요",
+                                        detail: "아직 받은 가사가 없습니다", canRequest: true)
+        case .noLyrics: return Notice(symbol: "music.note", title: "가사가 없는 곡입니다", detail: "Apple Music에 가사가 없습니다")
+        case .cacheGone: return Notice(symbol: "arrow.triangle.2.circlepath", title: "음악 앱을 다시 실행해 주세요",
+                                       detail: "가사 저장 파일이 삭제되었습니다")
+        case .failed: return Notice(symbol: "exclamationmark.triangle", title: "가사를 읽을 수 없습니다", detail: "잠시 후 다시 확인합니다")
+        case .document: return nil
+        }
+    }
     private let title = makeLabel(14, .medium, .white)
     private let detail = makeLabel(12, .medium, NSColor(white: 1, alpha: Tone.secondary))
+    private let noticeIcon = NSImageView()
+    private let spinner = NSProgressIndicator()
+    let requestButton = makeTextButton("가사 불러오기")
+    var onRequest: (() -> Void)?
+    private(set) var notice: Notice?
     private let fullTextScroll = NSScrollView()
     private let fullText = NSTextView()
     let readingButton = NSButton(title: "전문 보기", target: nil, action: nil)
@@ -398,6 +422,13 @@ final class LyricsPanelView: Flip {
         reloadButton.setAccessibilityLabel("가사 다시 불러오기")
         reloadButton.action = #selector(reloadLyrics)
         readingButton.isHidden = true
+        noticeIcon.contentTintColor = NSColor(white: 1, alpha: Tone.secondary); noticeIcon.isHidden = true
+        spinner.style = .spinning; spinner.controlSize = .small; spinner.isDisplayedWhenStopped = false
+        spinner.appearance = NSAppearance(named: .darkAqua)
+        requestButton.layer?.cornerRadius = 13
+        requestButton.toolTip = "음악 앱의 가사 화면을 열어 가사를 받아 옵니다"
+        requestButton.target = self; requestButton.action = #selector(requestLyrics); requestButton.isHidden = true
+        for view in [noticeIcon, spinner, requestButton] { addSubview(view) }
         setAccessibilityElement(true); setAccessibilityRole(.group)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -408,8 +439,16 @@ final class LyricsPanelView: Flip {
         divider.frame = CGRect(x: 0, y: 4, width: 1, height: max(0, bounds.height - 8))
         CATransaction.commit()
         rowSpacing = min(40, max(28, (bounds.height - 32) / 2))
-        title.frame = NSRect(x: 18, y: max(0, bounds.midY - 34), width: max(0, bounds.width - 36), height: 42)
-        detail.frame = NSRect(x: 18, y: bounds.midY + 14, width: max(0, bounds.width - 36), height: 36)
+        // The notice: icon (or spinner) beside the words, the button under them, centred below the strip kept for the
+        // buttons at the top.
+        let textX: CGFloat = 40, textWidth = max(0, bounds.width - textX - 6)
+        let block: CGFloat = 20 + 2 + 16 + (requestButton.isHidden ? 0 : 8 + 26)
+        let y = 22 + max(0, ((bounds.height - 22 - block) / 2).rounded())
+        noticeIcon.frame = NSRect(x: 16, y: y + 1, width: 18, height: 18)
+        spinner.frame = NSRect(x: 17, y: y + 2, width: 16, height: 16)
+        title.frame = NSRect(x: textX, y: y, width: textWidth, height: 20)
+        detail.frame = NSRect(x: textX, y: y + 22, width: textWidth, height: 16)
+        requestButton.frame = NSRect(x: textX, y: y + 46, width: 108, height: 26)
         readingButton.frame = NSRect(x: 18, y: 0, width: 76, height: 22)
         reloadButton.frame = NSRect(x: 98, y: 0, width: 22, height: 22)
         fullTextScroll.frame = NSRect(x: 18, y: 24, width: max(0, bounds.width - 36), height: max(0, bounds.height - 28))
@@ -426,6 +465,16 @@ final class LyricsPanelView: Flip {
         showingFullText.toggle(); applyReadingMode()
     }
     @objc private func reloadLyrics() { onReload?() }
+    @objc private func requestLyrics() { onRequest?() }
+    private func apply(_ notice: Notice?, spinning: Bool) {
+        self.notice = notice
+        title.stringValue = notice?.title ?? ""; detail.stringValue = notice?.detail ?? ""
+        noticeIcon.image = notice?.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold)) }
+        noticeIcon.isHidden = noticeIcon.image == nil
+        if spinning { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        requestButton.isHidden = !(notice?.canRequest ?? false)
+    }
     private func applyReadingMode() {
         fullTextScroll.isHidden = !showingFullText
         for row in rows.values { row.isHidden = showingFullText }
@@ -449,22 +498,14 @@ final class LyricsPanelView: Flip {
             fullText.string = ""; requiresFullText = false; showingFullText = false
             readingButton.isHidden = true
             title.isHidden = false; detail.isHidden = false
-            switch state {
-            case .idle, .loading:
-                title.stringValue = "가사를 불러오는 중…"; detail.stringValue = "Apple Music"
-            case .missing:
-                title.stringValue = "음악 앱에서 가사를 열어 주세요"; detail.stringValue = "가사가 준비되면 자동으로 표시합니다"
-            case .failed:
-                title.stringValue = "가사 캐시를 읽을 수 없습니다"; detail.stringValue = "잠시 후 다시 확인합니다"
-            case .document(let document):
+            apply(Self.notice(for: state), spinning: state == .loading)
+            if case .document(let document) = state {
                 fullText.string = document.plainText
                 if previousText != fullText.string { fullText.scrollToBeginningOfDocument(nil) }
                 requiresFullText = document.lines.isEmpty || document.hasUntimedLines
                 showingFullText = requiresFullText || (wasReading && previousText == fullText.string)
                 readingButton.isHidden = false
-                if requiresFullText {
-                    title.stringValue = ""; detail.stringValue = ""
-                } else {
+                if !requiresFullText {
                     self.document = document; timeline = LyricsTimeline(document: document, duration: duration)
                     title.isHidden = true; detail.isHidden = true
                 }
@@ -562,7 +603,7 @@ final class LyricsPanelView: Flip {
         guard let superview, !isHidden, alphaValue > 0.3 else { return nil }
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
-        for control in [readingButton, reloadButton] where !control.isHidden && control.frame.contains(local) { return control }
+        for control in [readingButton, reloadButton, requestButton] where !control.isHidden && control.frame.contains(local) { return control }
         if showingFullText, fullTextScroll.frame.contains(local) { return super.hitTest(point) }
         return self
     }

@@ -200,4 +200,17 @@ extension App {
         }
         refreshUI(); applyShape()
     }
+
+    /// "가사 불러오기": have Music show its lyrics, then wait for them to reach its cache.
+    func fetchLyricsTapped() {
+        guard let asked = lyricsTrack else { return }
+        lyrics.expect(); lyrics.refreshIfNeeded(); refreshUI()
+        musicLyricsRequest { [weak self] outcome in
+            guard let self, outcome != .requested, self.lyricsTrack == asked else { return }
+            self.lyrics.stopExpecting()
+            if outcome == .noPermission { self.requestAccessibility() }
+            else { self.openSourceApp() }                // no button to press: Music comes forward for the user to do it
+            self.refreshUI()
+        }
+    }
 }

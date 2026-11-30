@@ -250,8 +250,14 @@ struct LyricsTimeline {
     }
 }
 
+/// What the lyrics pane has to show: the lyrics, or why there are none.
 enum LyricsState: Equatable {
-    case idle, loading, missing, failed
+    case idle
+    case loading                 // looking for them, or Music is still bringing them in
+    case notFetched              // nothing in Music's cache for this song: Music has to be asked for them
+    case noLyrics                // Apple Music's catalog says the song has none
+    case cacheGone               // Music's cache was deleted under it: nothing can be read until Music is restarted
+    case failed                  // the cache, or the lyrics in it, cannot be read
     case document(LyricsDocument)
 }
 
@@ -429,9 +435,12 @@ protocol LyricsProviding {
     func lookup(_ track: LyricsTrack) -> LyricsState
     /// `isCancelled` is polled between cache files so an obsolete lookup stops reading as soon as the track changes.
     func lookup(_ track: LyricsTrack, isCancelled: () -> Bool) -> LyricsState
+    /// Changes when the source may hold something new. Asked from the main thread, so it must be cheap.
+    func stamp() -> Date?
 }
 extension LyricsProviding {
     func lookup(_ track: LyricsTrack, isCancelled: () -> Bool) -> LyricsState { lookup(track) }
+    func stamp() -> Date? { nil }
 }
 
 /// Music.app owns the cache. Only read its catalog responses; never use credentials or issue lyrics requests.
@@ -442,20 +451,37 @@ final class AppleMusicLyricsProvider: LyricsProviding {
         self.root = root
     }
     func lookup(_ track: LyricsTrack) -> LyricsState { lookup(track, isCancelled: { false }) }
+    func stamp() -> Date? {
+        ["Cache.db", "Cache.db-wal", "fsCachedData"].compactMap {
+            (try? FileManager.default.attributesOfItem(atPath: root.appendingPathComponent($0).path))?[.modificationDate] as? Date
+        }.max()
+    }
     func lookup(_ track: LyricsTrack, isCancelled: () -> Bool) -> LyricsState {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: root.path) else { return .missing }
+        guard fm.fileExists(atPath: root.path) else { return .cacheGone }
         guard fm.isReadableFile(atPath: root.path) else { return .failed }
         var best: (score: Int, document: LyricsDocument)?
+        var catalog: (score: Int, hasLyrics: Bool)?          // what the best matching entries say about the song itself
         var invalidLyrics = false
         var seen = Set<String>()
+        /// Nothing further down the cache can change the answer.
+        func answered() -> Bool { best?.score == 300 || (catalog?.score == 300 && catalog?.hasLyrics == false) }
         func consider(_ data: Data) {
             guard data.count <= maximumBytes,
                   let first = data.first(where: { ![UInt8(32), 9, 10, 13].contains($0) }), first == 123,
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            // Music asks for the playing song with filter[equivalents]=<its id>; the answer names the entry (it can have
+            // another id) that stands for it in this store.
+            let filters = (object["meta"] as? [String: Any])?["filters"] as? [String: Any]
+            let standIns = (filters?["equivalents"] as? [String: Any])?[track.catalogID] as? [[String: Any]]
+            let equivalents = Set((standIns ?? []).compactMap { $0["id"] as? String })
             let songs = (object["data"] as? [[String: Any]] ?? []) + (object["included"] as? [[String: Any]] ?? [])
             for song in songs {
-                guard let score = Self.match(song, track: track), score > (best?.score ?? -1),
+                guard let score = Self.match(song, track: track, equivalents: equivalents) else { continue }
+                if let has = (song["attributes"] as? [String: Any])?["hasLyrics"] as? Bool, score >= (catalog?.score ?? -1) {
+                    catalog = (score, has || (catalog?.score == score && catalog?.hasLyrics == true))
+                }
+                guard score > (best?.score ?? -1),
                       let relationships = song["relationships"] as? [String: Any],
                       let lyrics = relationships["syllable-lyrics"] as? [String: Any],
                       let entries = lyrics["data"] as? [[String: Any]] else { continue }
@@ -480,24 +506,33 @@ final class AppleMusicLyricsProvider: LyricsProviding {
         var db: OpaquePointer?
         if sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK, let db {
             sqlite3_busy_timeout(db, 100)
-            let sql = "SELECT d.isDataOnFS,d.receiver_data FROM cfurl_cache_response r JOIN cfurl_cache_receiver_data d ON r.entry_ID=d.entry_ID WHERE r.request_key LIKE '%syllable-lyrics%' ORDER BY r.time_stamp DESC LIMIT 160"
-            var statement: OpaquePointer?
-            if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement {
-                while sqlite3_step(statement) == SQLITE_ROW {
-                    if isCancelled() { break }
-                    if sqlite3_column_int(statement, 0) != 0 {
-                        if let name = sqlite3_column_text(statement, 1) { readFile(String(cString: name)) }
-                    } else {
-                        let count = Int(sqlite3_column_bytes(statement, 1))
-                        if count > 0, count <= maximumBytes, let bytes = sqlite3_column_blob(statement, 1) { consider(Data(bytes: bytes, count: count)) }
+            let lyricsRequest = "r.request_key LIKE '%syllable-lyrics%'"
+            func read(_ condition: String, order: String = "r.time_stamp DESC", limit: Int) {
+                let sql = "SELECT d.isDataOnFS,d.receiver_data FROM cfurl_cache_response r JOIN cfurl_cache_receiver_data d ON r.entry_ID=d.entry_ID WHERE \(condition) ORDER BY \(order) LIMIT \(limit)"
+                var statement: OpaquePointer?
+                if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement {
+                    while !answered(), sqlite3_step(statement) == SQLITE_ROW {
+                        if isCancelled() { break }
+                        if sqlite3_column_int(statement, 0) != 0 {
+                            if let name = sqlite3_column_text(statement, 1) { readFile(String(cString: name)) }
+                        } else {
+                            let count = Int(sqlite3_column_bytes(statement, 1))
+                            if count > 0, count <= maximumBytes, let bytes = sqlite3_column_blob(statement, 1) { consider(Data(bytes: bytes, count: count)) }
+                        }
                     }
-                    if best?.score == 300 { break }
                 }
+                sqlite3_finalize(statement)
             }
-            sqlite3_finalize(statement)
+            // First what was asked about this very song, however long ago (its lyrics requests before the rest, which can
+            // still tell that it has none): the general pass only reaches the latest requests.
+            // (Digits only, so the id is safe inside the statement.)
+            if !track.catalogID.isEmpty, track.catalogID.allSatisfy({ $0.isASCII && $0.isNumber }) {
+                read("r.request_key LIKE '%\(track.catalogID)%'", order: "\(lyricsRequest) DESC, r.time_stamp DESC", limit: 12)
+            }
+            read(lyricsRequest, limit: 160)
         }
         if let db { sqlite3_close(db) }
-        if best?.score != 300, !isCancelled() {
+        if !answered(), !isCancelled() {
             let directory = root.appendingPathComponent("fsCachedData")
             let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
             let files = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))) ?? []
@@ -506,19 +541,26 @@ final class AppleMusicLyricsProvider: LyricsProviding {
                 return (url, values.contentModificationDate ?? .distantPast)
             }.sorted { $0.1 > $1.1 }.prefix(160)
             for (url, _) in recent {
-                if isCancelled() { break }
+                if isCancelled() || answered() { break }
                 readFile(url.lastPathComponent)
-                if best?.score == 300 { break }
             }
         }
-        return best.map { .document($0.document) } ?? (invalidLyrics ? .failed : .missing)
+        if let best { return .document(best.document) }
+        if invalidLyrics { return .failed }
+        if catalog?.hasLyrics == false { return .noLyrics }
+        // A running Music always has its database. Without it, it was deleted under Music, which goes on writing into the
+        // deleted file until it is restarted.
+        return fm.fileExists(atPath: dbURL.path) ? .notFetched : .cacheGone
     }
     private static func normalized(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
-    static func match(_ song: [String: Any], track: LyricsTrack) -> Int? {
-        if !track.catalogID.isEmpty { return String(describing: song["id"] ?? "") == track.catalogID ? 300 : nil }
+    static func match(_ song: [String: Any], track: LyricsTrack, equivalents: Set<String> = []) -> Int? {
+        if !track.catalogID.isEmpty {
+            let id = String(describing: song["id"] ?? "")
+            return id == track.catalogID || equivalents.contains(id) ? 300 : nil
+        }
         // Title, artist and duration identify a recording; the album string is localised or suffixed too often to be required.
         guard !track.title.isEmpty, !track.artist.isEmpty, track.duration > 0,
               let attributes = song["attributes"] as? [String: Any],
@@ -541,7 +583,7 @@ final class AppleMusicLyricsProvider: LyricsProviding {
     }
 }
 
-/// Owned by the main thread; the serial worker is the only user of the cache provider.
+/// Owned by the main thread; lookups run on the serial worker (only the cheap `stamp()` is asked from the main thread).
 final class LyricsController {
     private let provider: LyricsProviding
     private let queue = DispatchQueue(label: "ni.lyrics", qos: .utility)
@@ -559,8 +601,16 @@ final class LyricsController {
     private var lastScanStart = Date.distantPast
     private var misses = 0
     private var forceRefresh = false
-    /// A missing or unreadable cache is retried with a growing delay instead of every few seconds.
+    private var preparingUntil = Date.distantPast          // until then, "nothing yet" is not worth reporting
+    private var scannedStamp: Date?                        // the cache as it was when the last lookup began
+    private var nextStampCheck = Date.distantPast
+    /// A missing or unreadable cache is retried with a growing delay instead of every few seconds. Music writing to its
+    /// cache cuts the wait short.
     static let backoff: [TimeInterval] = [10, 30, 60]
+    /// Music brings a new song's lyrics in a moment after it starts; after asking Music for them it can take longer (its
+    /// window may have to be opened first).
+    static let settleTime: TimeInterval = 4, fetchTime: TimeInterval = 15
+    static let rescanGap: TimeInterval = 2                 // Music writes often: never look more often than this for it
     private var cache: [LyricsTrack: LyricsDocument] = [:]
     var onChange: (() -> Void)?
     init(provider: LyricsProviding = AppleMusicLyricsProvider()) { self.provider = provider }
@@ -568,7 +618,7 @@ final class LyricsController {
         guard self.track != track else { return }
         suspend()
         self.track = track
-        misses = 0; nextScan = .distantPast; forceRefresh = false
+        misses = 0; nextScan = .distantPast; forceRefresh = false; preparingUntil = .distantPast
         state = track.flatMap { cache[$0] }.map { .document($0) } ?? .idle
     }
     /// Stops the current lookup. The back-off survives, so closing and reopening the pane cannot defeat it.
@@ -576,17 +626,35 @@ final class LyricsController {
         requestID = UUID(); loading = false
         if state == .loading { state = .idle }
     }
-    /// The user asked for lyrics: look again at once.
+    /// The user asked for lyrics: look again at once. `force`: also when there already is an answer (it starts over).
     func requestNow(force: Bool = false) {
-        if force { suspend(); forceRefresh = true }
+        if force {
+            suspend(); forceRefresh = true; preparingUntil = .distantPast
+            if case .document = state {} else { state = .idle }
+        }
         misses = 0; nextScan = .distantPast
     }
+    /// Music has been asked to fetch the lyrics: say they are on their way and watch closely until they land.
+    func expect(now: Date = Date()) {
+        if case .document = state { return }
+        suspend()
+        state = .loading; preparingUntil = now.addingTimeInterval(Self.fetchTime)
+        misses = 0; nextScan = .distantPast
+    }
+    /// Asking Music did not work out: stop waiting.
+    func stopExpecting() { preparingUntil = .distantPast; nextScan = .distantPast }
     func refreshIfNeeded(now: Date = Date()) {
-        guard let track, !loading, now >= nextScan else { return }
+        guard let track, !loading else { return }
         if case .document = state, !forceRefresh { return }
+        if now < nextScan {
+            // Not due, but Music may just have written them: look as soon as its cache has changed.
+            guard now >= nextStampCheck, now.timeIntervalSince(lastScanStart) >= Self.rescanGap else { return }
+            nextStampCheck = now.addingTimeInterval(1)
+            guard provider.stamp() != scannedStamp else { return }
+        }
         forceRefresh = false
-        loading = true; lastScanStart = now
-        if state == .idle { state = .loading }
+        loading = true; lastScanStart = now; scannedStamp = provider.stamp()
+        if state == .idle { state = .loading; preparingUntil = max(preparingUntil, now.addingTimeInterval(Self.settleTime)) }
         let id = UUID(); requestID = id
         queue.async { [weak self, provider, lock] in
             func current() -> Bool { guard let self else { return false }; lock.lock(); defer { lock.unlock() }; return self.workerRequest == id }
@@ -597,7 +665,14 @@ final class LyricsController {
     }
     func accept(_ result: LyricsState, for track: LyricsTrack, request: UUID) {
         guard self.track == track, requestID == request else { return }
-        loading = false; state = result
+        loading = false
+        // Still preparing: nothing there yet is expected for a moment (a just restarted Music has not even made its
+        // cache), so keep saying so and look again shortly.
+        if result == .notFetched || result == .cacheGone, state == .loading, lastScanStart < preparingUntil {
+            nextScan = lastScanStart.addingTimeInterval(1)
+            return
+        }
+        if state != result { state = result }                // the same answer again: nothing to redraw
         if case .document(let document) = result {
             misses = 0
             if cache.count >= 40 { cache.removeAll(keepingCapacity: true) }

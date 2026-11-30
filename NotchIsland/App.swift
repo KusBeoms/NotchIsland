@@ -92,6 +92,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
     var lyrics = LyricsController()
+    var musicLyricsRequest: (@escaping (MusicLyricsRequest.Outcome) -> Void) -> Void = MusicLyricsRequest.perform   // tests replace it
     var lyricsRequested = false {
         didSet { if oldValue && !lyricsRequested { lyrics.suspend() } }
     }
@@ -247,7 +248,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var tAppearance = 0.0, tFiles = 0.0, tVolume = 0.0, tBattery = 0.0, tMusic = 0.0, tAirPods = 0.0, tCalendar = 0.0, tMission = 0.0
 
     // state of App+Polling.swift
-    var artRetryAt: [String: Date] = [:], artTries: [String: Int] = [:]
+    var artworkWanted = ""                                           // the track whose cover was asked for last
+    var artworkFailures = 0, artworkRetryAt = Date.distantPast
+    var artworkSource: (Media, @escaping (NSImage?) -> Void) -> Void = loadCover      // tests replace it
 
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -269,7 +272,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             self.lyrics.requestNow(force: true)
             self.lyrics.refreshIfNeeded()
+            self.refreshUI()
         }
+        c.lyricsPane.onRequest = { [weak self] in self?.fetchLyricsTapped() }
         lyrics.onChange = { [weak self] in
             guard let self else { return }
             self.refreshUI(); self.applyShape()

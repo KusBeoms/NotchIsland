@@ -38,7 +38,8 @@ final class ArtView: NSView {
     override func layout() { super.layout(); note.frame = bounds }
     private weak var shown: NSImage?
     func setImage(_ img: NSImage?) {
-        guard img !== shown else { return }                  // called every refresh: only react when the picture changes
+        // Called every refresh: only react when the picture changes. (`shown` is weak: a released picture still counts.)
+        guard img !== shown || (img == nil && layer?.contents != nil) else { return }
         let first = shown == nil && layer?.contents == nil
         shown = img
         if !first && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { // cross-fade to the new cover instead of cutting

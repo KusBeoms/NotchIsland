@@ -171,6 +171,50 @@ colorApp.populate(colorApp.c, bn: nil, kind: nil)
 colorApp.refreshSlots()
 print("Artwork colour extraction and both playback graph colour checks passed")
 
+// A cover that is not there yet is asked for again, and the previous song's cover never stands in for it.
+let coverApp = makeTestApp()
+var coverAsks: [(NSImage?) -> Void] = []
+coverApp.artworkSource = { _, done in coverAsks.append(done) }
+func answerCover(_ index: Int, _ image: NSImage?) { coverAsks[index](image); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+func playCover(_ m: Media) { coverApp.media = m; coverApp.loadArtwork(for: m) }
+let firstCovered = track("First covered"), lateCovered = track("Late cover")
+playCover(firstCovered)
+answerCover(0, blueCover)
+assert(coverApp.artwork === blueCover)
+playCover(lateCovered)
+assert(coverApp.artwork === blueCover && coverAsks.count == 2)          // kept while the new one is on its way
+answerCover(1, nil)
+assert(coverApp.artwork == nil && coverApp.artColor == accent)
+playCover(lateCovered)                                                   // a poll right after the failure does not ask again
+assert(coverAsks.count == 2)
+for retry in 1...App.artworkRetryDelays.count {
+    coverApp.artworkRetryAt = .distantPast; playCover(lateCovered)
+    assert(coverAsks.count == 2 + retry)
+    answerCover(1 + retry, nil)
+}
+coverApp.artworkRetryAt = .distantPast; playCover(lateCovered)           // the tries are used up
+assert(coverAsks.count == 2 + App.artworkRetryDelays.count)
+playCover(firstCovered)                                                  // cached: no new question
+assert(coverApp.artwork === blueCover && coverAsks.count == 2 + App.artworkRetryDelays.count)
+playCover(lateCovered)                                                   // played again: fresh tries
+let lateAsk = coverAsks.count - 1
+assert(lateAsk == 2 + App.artworkRetryDelays.count)
+playCover(firstCovered)
+answerCover(lateAsk, greenCover)                                         // a late answer for a song that has gone
+assert(coverApp.artwork === blueCover)
+playCover(lateCovered)
+assert(coverApp.artwork === greenCover)                                  // ... was still kept for when it returns
+coverApp.media = nil
+let coverTile = ArtView(radius: 4)
+do { let passing = cover(.red); coverTile.setImage(passing) }
+coverTile.setImage(nil)
+assert(coverTile.layer?.contents == nil)                                 // a released picture is still cleared away
+let coverPNG = NSBitmapImageRep(data: blueCover.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+let coverAnswer = String(data: try! JSONSerialization.data(withJSONObject: ["title": "Song", "data": coverPNG.base64EncodedString()]), encoding: .utf8)!
+assert(parseArtwork(coverAnswer, title: "Song") != nil)
+assert(parseArtwork(coverAnswer, title: "Another song") == nil && parseArtwork("", title: "Song") == nil)
+print("Cover retry, stale answer and player cover parsing checks passed")
+
 // The lyrics panel grows to the right without shifting the music card or its controls.
 let lyricsApp = makeTestApp()
 var lyricMedia = track("가사 미리보기", artist: "NotchIsland", bundle: "com.apple.Music")
@@ -214,6 +258,7 @@ let closedProgress = lyricsApp.c.progress.frame
 lyricsApp.lyricsTapped(); layoutLyricsApp()
 let openFrame = lyricsApp.frame(for: .expanded)
 assert(openFrame == closedFrame)                         // the island never changes size: the lyrics replace the card's content
+let openPaneSize = lyricsApp.c.lyricsPane.frame.size
 assert(lyricsApp.lyricsVisible && lyricsApp.locked && lyricsApp.c.lyricsB.image != nil)
 assert(lyricsApp.c.lyricsPane.frame.maxX == lyricsApp.c.mediaCardWidth!)
 assert(lyricsApp.c.lyricsPane.frame.minX > lyricsApp.c.art.frame.maxX) // the existing artwork column stays beside the lyrics
@@ -268,6 +313,18 @@ if let path = ProcessInfo.processInfo.environment["NI_LYRICS_PREVIEW_PATH"] {
             try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: output))
         }
     }
+    for element in [lyricsApp.c.titleL, lyricsApp.c.artistL, lyricsApp.c.progress, lyricsApp.c.elapsedL, lyricsApp.c.remainL] as [NSView] {
+        element.alphaValue = 0                 // as on the real lyrics view
+    }
+    for (suffix, state) in [("preparing", LyricsState.loading), ("notfetched", .notFetched), ("nolyrics", .noLyrics), ("cachegone", .cacheGone)] {
+        lyricsApp.c.lyricsPane.update(state, time: 0)
+        lyricsApp.c.lyricsPane.layoutSubtreeIfNeeded()
+        if let bitmap = lyricsApp.view.bitmapImageRepForCachingDisplay(in: lyricsApp.view.bounds) {
+            lyricsApp.view.cacheDisplay(in: lyricsApp.view.bounds, to: bitmap)
+            let output = URL(fileURLWithPath: path).deletingPathExtension().path + "-" + suffix + ".png"
+            try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: output))
+        }
+    }
     lyricsApp.c.lyricsPane.update(.document(lyricDocument), time: 6, duration: 120)
 }
 var followingTrack = lyricMedia; followingTrack.title = "다음 곡"
@@ -290,6 +347,54 @@ assert(!lyricsApp.c.lyricsB.isEnabled && lyricsApp.lyricsTrack == nil)
 lyricsApp.media = nil
 lyricsApp.refreshUI()
 print("Lyrics expansion, controls, hit testing, transient banners and player switching checks passed")
+
+// Without lyrics the pane says why, and offers to fetch them only where that can help.
+let noticePanel = LyricsPanelView(frame: NSRect(origin: .zero, size: openPaneSize))
+let noticeHost = NSView(frame: noticePanel.frame); noticeHost.addSubview(noticePanel)
+var paneRequests = 0
+noticePanel.onRequest = { paneRequests += 1 }
+var noticeTitles = Set<String>()
+for (state, offers) in [(LyricsState.loading, false), (.notFetched, true), (.noLyrics, false), (.cacheGone, false), (.failed, false)] {
+    noticePanel.update(state, time: 0); noticePanel.layoutSubtreeIfNeeded()
+    assert(noticePanel.notice == LyricsPanelView.notice(for: state) && noticePanel.requestButton.isHidden == !offers)
+    noticeTitles.insert(noticePanel.notice!.title)
+    let shownLabels = noticePanel.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden && !$0.stringValue.isEmpty }
+    assert(shownLabels.count == 2)
+    for label in shownLabels {       // whole, below the strip kept for the buttons
+        assert(label.cell!.cellSize.width <= label.frame.width && label.frame.minY >= 22 && label.frame.maxY <= noticePanel.bounds.height)
+    }
+}
+assert(noticeTitles.count == 5)       // every reason reads differently
+noticePanel.update(.notFetched, time: 0); noticePanel.layoutSubtreeIfNeeded()
+let fetchButton = noticePanel.requestButton
+assert(fetchButton.frame.maxY <= noticePanel.bounds.height)
+assert(noticePanel.hitTest(noticePanel.convert(NSPoint(x: fetchButton.frame.midX, y: fetchButton.frame.midY), to: noticeHost)) === fetchButton)
+fetchButton.performClick(nil)
+assert(paneRequests == 1)
+noticePanel.update(.document(lyricDocument), time: 6)
+assert(noticePanel.notice == nil && noticePanel.requestButton.isHidden)
+
+// "가사 불러오기" asks Music and waits for the lyrics; an answer for a song that has gone is ignored.
+struct NothingCached: LyricsProviding { func lookup(_ track: LyricsTrack) -> LyricsState { .notFetched } }
+let fetchApp = makeTestApp()
+fetchApp.lyrics = LyricsController(provider: NothingCached())
+var fetchAnswers: [(MusicLyricsRequest.Outcome) -> Void] = []
+fetchApp.musicLyricsRequest = { fetchAnswers.append($0) }
+fetchApp.media = track(bundle: "test.otherplayer")
+fetchApp.fetchLyricsTapped()
+assert(fetchAnswers.isEmpty)          // only Apple Music can be asked
+fetchApp.media = track("Fetch me", bundle: "com.apple.Music")
+fetchApp.fetchLyricsTapped()
+assert(fetchAnswers.count == 1 && fetchApp.lyrics.state == .loading)
+RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+assert(fetchApp.lyrics.state == .loading)      // still on their way: "nothing yet" is not reported
+fetchAnswers[0](.requested)
+assert(fetchApp.lyrics.state == .loading)
+fetchApp.media = track("Next one", bundle: "com.apple.Music")
+fetchAnswers[0](.unavailable)         // for the previous song: Music is not brought forward over it
+assert(fetchApp.lyrics.state == .idle)
+fetchApp.media = nil
+print("Lyrics reasons, the fetch button and the request flow checks passed")
 
 // No-gap line changes keep moving through repeated layout passes, with a hard speed ceiling.
 let continuousPanel = LyricsPanelView(frame: NSRect(x: 0, y: 0, width: 300, height: 112))
@@ -428,8 +533,8 @@ if ProcessInfo.processInfo.environment["NI_LYRICS_INTEGRATION"] == "1" {
                                 duration: Int(nowPlaying.duration.rounded()), catalogID: nowPlaying.storeID)
         switch realProvider.lookup(query) {
         case .document(let doc): print("Current Apple Music song: cached lyrics loaded; timed lines:", doc.lines.count)
-        case .missing: print("Current Apple Music song: no matching cached lyrics yet")
-        default: print("Current Apple Music song: cache could not be parsed")
+        case .notFetched: print("Current Apple Music song: no matching cached lyrics yet")
+        default: print("Current Apple Music song: no lyrics, or the cache cannot be read")
         }
     }
 }

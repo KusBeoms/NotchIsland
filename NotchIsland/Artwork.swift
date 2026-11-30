@@ -4,7 +4,7 @@ import AudioToolbox
 import CoreAudio
 import IOKit.ps
 
-// MARK: - Artwork (album art via Apple's public iTunes lookup, keyed by the track's store id)
+// MARK: - Artwork (from the player itself; Apple's public iTunes lookup by store id when the player has none)
 
 /// Pick a representative album hue rather than averaging complementary colours into grey.
 /// Neutral margins don't overwhelm coloured artwork; monochrome covers stay monochrome.
@@ -63,28 +63,62 @@ func playbackColor(from img: NSImage) -> NSColor {
     return NSColor(hue: hue, saturation: saturation, brightness: max(brightness, 0.85), alpha: 1)
 }
 
+// Music leaves the picture out of the now-playing info (it only names it), so it is asked for through a "now playing
+// controller", which fills in its answer without a callback (JXA cannot pass blocks). Players that do put it into the
+// info are the second try.
 private let artworkScript = """
 ObjC.import("Foundation");
 $.NSBundle.bundleWithPath("/System/Library/PrivateFrameworks/MediaRemote.framework/").load;
-var out = "";
-var req = $.NSClassFromString("MRNowPlayingRequest");
-if (req) {
-  var item = req.localNowPlayingItem;
-  if (item && !item.isNil()) {
-    try {
-      var d = item.nowPlayingInfo.objectForKey("kMRMediaRemoteNowPlayingInfoArtworkData");
-      if (d && !d.isNil()) out = ObjC.unwrap(d.base64EncodedStringWithOptions(0));
-    } catch (e) {}
+var C = function (n) { return $.NSClassFromString(n); };
+var out = null;
+try {
+  var config = C("MRNowPlayingControllerConfiguration").alloc.initWithDestination(C("MRDestination").localDestination);
+  var request = C("MRPlaybackQueueRequest").defaultPlaybackQueueRequest.copy;
+  request.setArtworkWidth(300); request.setArtworkHeight(300); request.setIncludeMetadata(true);
+  config.setRequestPlaybackQueue(true); config.setPlaybackQueueRequest(request);
+  var controller = C("MRNowPlayingController").alloc.initWithConfiguration(config);
+  controller.beginLoadingUpdates;
+  var until = Date.now() + 1800;
+  while (!out && Date.now() < until) {
+    $.NSRunLoop.currentRunLoop.runModeBeforeDate($.NSDefaultRunLoopMode, $.NSDate.dateWithTimeIntervalSinceNow(0.05));
+    var response = controller.response; if (response.isNil()) continue;
+    var queue = response.playbackQueue; if (queue.isNil()) continue;
+    var items = queue.contentItems; if (items.isNil() || items.count == 0) continue;
+    var item = items.objectAtIndex(0), art = item.artwork;
+    if (art.isNil() || art.imageData.isNil() || art.imageData.length == 0) continue;
+    out = { title: ObjC.unwrap(item.metadata.title) || "", data: ObjC.unwrap(art.imageData.base64EncodedStringWithOptions(0)) };
   }
-}
-out;
+  controller.endLoadingUpdates;
+} catch (e) {}
+if (!out) try {
+  var info = C("MRNowPlayingRequest").localNowPlayingItem.nowPlayingInfo;
+  var d = info.objectForKey("kMRMediaRemoteNowPlayingInfoArtworkData");
+  if (d && !d.isNil()) out = { title: ObjC.unwrap(info.objectForKey("kMRMediaRemoteNowPlayingInfoTitle")) || "", data: ObjC.unwrap(d.base64EncodedStringWithOptions(0)) };
+} catch (e) {}
+out ? JSON.stringify(out) : "";
 """
 
-/// The cover art of whatever is playing, as the player itself hands it over (no store id needed).
-func queryArtworkData() -> NSImage? {
-    let s = runJXA(artworkScript)
-    guard !s.isEmpty, let d = Data(base64Encoded: s, options: .ignoreUnknownCharacters) else { return nil }
-    return NSImage(data: d)
+/// `{"title", "data" (base64)}` from `artworkScript`: the picture, if it belongs to the track that was asked about (the
+/// song can change while the question is under way).
+func parseArtwork(_ s: String, title: String) -> NSImage? {
+    guard let json = s.data(using: .utf8),
+          let j = try? JSONSerialization.jsonObject(with: json) as? [String: String],
+          j["title"] == title, let base64 = j["data"],
+          let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) else { return nil }
+    return NSImage(data: data)
+}
+
+/// The cover of whatever is playing, as the player itself hands it over (no store id needed).
+func queryArtwork(title: String) -> NSImage? { parseArtwork(runJXA(artworkScript), title: title) }
+
+/// The player's own picture first (it is what the player shows, and needs no network); the store lookup when the player
+/// has none and the store knows the track.
+func loadCover(for m: Media, completion: @escaping (NSImage?) -> Void) {
+    DispatchQueue.global(qos: .utility).async {
+        if let image = queryArtwork(title: m.title) { completion(image) }
+        else if !m.storeID.isEmpty { fetchArtwork(storeID: m.storeID, completion: completion) }
+        else { completion(nil) }
+    }
 }
 
 func fetchArtwork(storeID: String, completion: @escaping (NSImage?) -> Void) {

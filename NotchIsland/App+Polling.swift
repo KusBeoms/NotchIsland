@@ -135,41 +135,40 @@ extension App {
         _ = started                                  // a new music activity appears quietly: it never opens the card by itself
     }
 
-    func artworkKey(_ m: Media) -> String { m.storeID.isEmpty ? "t:\(m.title)|\(m.artist)" : m.storeID }
+    func artworkKey(_ m: Media) -> String { m.storeID.isEmpty ? "t:\(m.title)|\(m.artist)|\(m.album)" : m.storeID }
+
+    /// How long after a failed try the next one comes. A cover is often not there yet right after a track change; once
+    /// these are used up the track stays without one until it is played again after another.
+    static let artworkRetryDelays: [TimeInterval] = [1.5, 5, 15]
 
     func loadArtwork(for m: Media) {
         let id = artworkKey(m)
-        guard id != artworkFor else { return }
-        if let t = artRetryAt[id], Date() < t { return }              // a failed lookup is retried later, not on every poll
+        if id != artworkWanted { artworkWanted = id; artworkFailures = 0; artworkRetryAt = .distantPast }
+        guard id != artworkFor, Date() >= artworkRetryAt else { return }    // a failed try is repeated later, not on every poll
         artworkFor = id
         // keep showing the previous cover until the new one has arrived, so it fades once instead of flashing
         if let hit = artCache[id] { artwork = hit.0; artColor = hit.1; return }
-        let tries = artTries[id, default: 0]
-        artTries[id] = tries + 1
-        let done: (NSImage?) -> Void = { [weak self] img in
-            guard let s = self else { return }
-            guard let img = img else {
-                DispatchQueue.main.async {
-                    guard s.artworkFor == id else { return }
-                    s.artwork = nil; s.artColor = accent
-                    if m.storeID.isEmpty && tries >= 1 { return }      // no cover to be had for this track (at most two tries)
-                    s.artworkFor = ""; s.artRetryAt[id] = Date().addingTimeInterval(30)
-                    if m.storeID.isEmpty { s.artwork = nil; s.artColor = accent }
-                }
-                return
-            }
-            let col = playbackColor(from: img)
-            DispatchQueue.main.async {
-                s.artCache[id] = (img, col)
-                if s.artCache.count > 40 { s.artCache.removeValue(forKey: s.artCache.keys.first!) }
-                if s.artworkFor == id { s.artwork = img; s.artColor = col }
-            }
+        artworkSource(m) { [weak self] image in
+            let color = image.map(playbackColor)                              // worked out off the main thread
+            DispatchQueue.main.async { self?.artworkArrived(image, color, for: id) }
         }
-        if m.storeID.isEmpty {                                        // Spotify, browsers...: the cover comes with the now-playing info
-            artwork = nil; artColor = accent
-            DispatchQueue.global(qos: .utility).async { done(queryArtworkData()) }
-        } else {
-            fetchArtwork(storeID: m.storeID, completion: done)
+    }
+
+    private func artworkArrived(_ image: NSImage?, _ color: NSColor?, for id: String) {
+        if let image, let color {
+            artCache[id] = (image, color)
+            if artCache.count > 40, let other = artCache.keys.first(where: { $0 != id }) { artCache.removeValue(forKey: other) }
+        }
+        guard artworkWanted == id else { return }                             // the song has moved on
+        if let image, let color { artwork = image; artColor = color; return }
+        artwork = nil; artColor = accent                                      // a blank tile, never the previous song's cover
+        guard artworkFailures < Self.artworkRetryDelays.count else { return }
+        let delay = Self.artworkRetryDelays[artworkFailures]
+        artworkFailures += 1
+        artworkFor = ""; artworkRetryAt = Date().addingTimeInterval(delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.05) { [weak self] in      // not left to the next poll (up to 10s away)
+            guard let self, let now = self.media, self.artworkKey(now) == id else { return }
+            self.loadArtwork(for: now)
         }
     }
 }

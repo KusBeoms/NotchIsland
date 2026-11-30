@@ -4,11 +4,16 @@ import SQLite3
 private final class FixtureProvider: LyricsProviding {
     private let lock = NSLock()
     private var calls = 0
+    private var answer = LyricsState.notFetched
+    var written: Date?                       // what `stamp()` says (main thread only)
     var count: Int { lock.lock(); defer { lock.unlock() }; return calls }
+    func set(_ state: LyricsState) { lock.lock(); answer = state; lock.unlock() }
     func lookup(_ track: LyricsTrack) -> LyricsState {
-        lock.lock(); calls += 1; lock.unlock()
-        return .missing
+        lock.lock(); defer { lock.unlock() }
+        calls += 1
+        return answer
     }
+    func stamp() -> Date? { written }
 }
 
 @main
@@ -200,7 +205,8 @@ assert(liftedWord.scale(at: 6, emphasis: 1, reduceMotion: false) == 1)
                          "relationships": ["syllable-lyrics": ["data": [["attributes": ["ttmlLocalizations": ttml]]]]]]
         let data = try JSONSerialization.data(withJSONObject: ["data": [song]])
         let provider = AppleMusicLyricsProvider(root: directory)
-        assert(provider.lookup(track) == .missing)
+        assert(AppleMusicLyricsProvider(root: directory.appendingPathComponent("gone")).lookup(track) == .cacheGone)
+        assert(provider.lookup(track) == .cacheGone)             // the folder is there but Music's database is not
         assert(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("Cache.db").path))
         try data.write(to: files.appendingPathComponent("fixture"))
         assert(provider.lookup(track) == .document(document)) // Directory fallback with no database.
@@ -210,22 +216,52 @@ assert(liftedWord.scale(at: 6, emphasis: 1, reduceMotion: false) == 1)
         assert(provider.lookup(track) == .failed)
         try data.write(to: files.appendingPathComponent("fixture"))
         var other = track; other.catalogID = "999"
-        assert(provider.lookup(other) == .missing)
+        assert(provider.lookup(other) == .cacheGone)             // (no database: nothing else to say)
+        // An empty but healthy database from here on.
+        var db: OpaquePointer?
+        let schema = "CREATE TABLE cfurl_cache_response(entry_ID INTEGER,request_key TEXT,time_stamp REAL); CREATE TABLE cfurl_cache_receiver_data(entry_ID INTEGER,isDataOnFS INTEGER,receiver_data BLOB);"
+        assert(sqlite3_open(directory.appendingPathComponent("Cache.db").path, &db) == SQLITE_OK)
+        assert(sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(db)
+        assert(provider.lookup(other) == .notFetched)
+        // Music asks with filter[equivalents]: the entry standing for the playing song can carry another id.
+        var standIn = song
+        standIn["id"] = "456"
+        let mapped: [String: Any] = ["data": [standIn], "meta": ["filters": ["equivalents": ["123": [["id": "456", "type": "songs"]]]]]]
+        try JSONSerialization.data(withJSONObject: mapped).write(to: files.appendingPathComponent("fixture"))
+        assert(provider.lookup(track) == .document(document))
+        assert(provider.lookup(other) == .notFetched)            // the mapping speaks for the asked id only
+        // The catalog says whether a song has lyrics at all.
+        func catalogOnly(hasLyrics: Bool) throws {
+            let entry: [String: Any] = ["id": "123", "attributes": ["name": track.title, "artistName": track.artist, "durationInMillis": 120000,
+                                                                    "hasLyrics": hasLyrics]]
+            try JSONSerialization.data(withJSONObject: ["data": [entry]]).write(to: files.appendingPathComponent("fixture"))
+        }
+        try catalogOnly(hasLyrics: false)
+        assert(provider.lookup(track) == .noLyrics)
+        assert(provider.lookup(other) == .notFetched)            // another song's answer says nothing
+        try catalogOnly(hasLyrics: true)
+        assert(provider.lookup(track) == .notFetched)            // it has lyrics, they are just not here
+        let written = provider.stamp()
+        assert(written != nil && AppleMusicLyricsProvider(root: directory.appendingPathComponent("gone")).stamp() == nil)
+        try FileManager.default.setAttributes([.modificationDate: written!.addingTimeInterval(5)], ofItemAtPath: directory.appendingPathComponent("Cache.db").path)
+        assert(provider.stamp() != written)                      // a write to the cache shows
+        try data.write(to: files.appendingPathComponent("fixture"))
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("Cache.db"))
         other = track; other.catalogID = ""; other.duration = 122
         assert(provider.lookup(other) == .document(document))
         other.duration = 123
-        assert(provider.lookup(other) == .missing)
+        assert(provider.lookup(other) == .cacheGone)
         other = track; other.catalogID = ""; other.album = "Fixture Album (Deluxe)"
         assert(provider.lookup(other) == .document(document)) // Album suffixes and localisations do not block a match.
         other.duration = 150
-        assert(provider.lookup(other) == .missing)
+        assert(provider.lookup(other) == .cacheGone)
         try Data("invalid database".utf8).write(to: directory.appendingPathComponent("Cache.db"))
         assert(provider.lookup(track) == .document(document)) // Schema failure still reads cached files.
         try FileManager.default.removeItem(at: directory.appendingPathComponent("Cache.db"))
 
-        var db: OpaquePointer?
         assert(sqlite3_open(directory.appendingPathComponent("Cache.db").path, &db) == SQLITE_OK)
-        assert(sqlite3_exec(db, "CREATE TABLE cfurl_cache_response(entry_ID INTEGER,request_key TEXT,time_stamp REAL); CREATE TABLE cfurl_cache_receiver_data(entry_ID INTEGER,isDataOnFS INTEGER,receiver_data BLOB); INSERT INTO cfurl_cache_response VALUES(1,'fixture/syllable-lyrics',1);", nil, nil, nil) == SQLITE_OK)
+        assert(sqlite3_exec(db, schema + "INSERT INTO cfurl_cache_response VALUES(1,'fixture/syllable-lyrics?filter[equivalents]=123',1);", nil, nil, nil) == SQLITE_OK)
         var statement: OpaquePointer?
         assert(sqlite3_prepare_v2(db, "INSERT INTO cfurl_cache_receiver_data VALUES(1,0,?)", -1, &statement, nil) == SQLITE_OK)
         _ = data.withUnsafeBytes { sqlite3_bind_blob(statement, 1, $0.baseAddress, Int32($0.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
@@ -234,8 +270,25 @@ assert(liftedWord.scale(at: 6, emphasis: 1, reduceMotion: false) == 1)
         try FileManager.default.removeItem(at: files.appendingPathComponent("fixture"))
         assert(provider.lookup(track) == .document(document)) // Inline cache body.
 
+        // The playing song's own request is found even when 160 newer lyrics requests have piled up on top of it.
+        assert(sqlite3_open(directory.appendingPathComponent("Cache.db").path, &db) == SQLITE_OK)
+        for i in 2...170 {
+            assert(sqlite3_exec(db, "INSERT INTO cfurl_cache_response VALUES(\(i),'fixture/syllable-lyrics?filter[equivalents]=9\(i)',\(i)); INSERT INTO cfurl_cache_receiver_data VALUES(\(i),0,'{}');", nil, nil, nil) == SQLITE_OK)
+        }
+        sqlite3_close(db)
+        assert(provider.lookup(track) == .document(document))
+        other = track; other.catalogID = ""                   // without an id only the latest ones are searched
+        assert(provider.lookup(other) == .notFetched)
+
+        // An older catalog answer that only names the song (not a lyrics request) can still say it has no lyrics.
+        assert(sqlite3_open(directory.appendingPathComponent("Cache.db").path, &db) == SQLITE_OK)
+        assert(sqlite3_exec(db, "DELETE FROM cfurl_cache_response WHERE entry_ID=1; DELETE FROM cfurl_cache_receiver_data WHERE entry_ID=1; INSERT INTO cfurl_cache_response VALUES(500,'fixture/catalog?ids[songs]=123,7',0); INSERT INTO cfurl_cache_receiver_data VALUES(500,0,'{\"data\":[{\"id\":\"123\",\"attributes\":{\"hasLyrics\":false}}]}');", nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(db)
+        assert(provider.lookup(track) == .noLyrics)
+
         let fixture = FixtureProvider()
         let controller = LyricsController(provider: fixture)
+        other = track; other.title = "Another"
         controller.select(track)
         let oldRequest = controller.requestID
         controller.select(other)
@@ -243,33 +296,74 @@ assert(liftedWord.scale(at: 6, emphasis: 1, reduceMotion: false) == 1)
         assert(controller.state == .idle) // Late result must not leak to the new song.
         controller.select(track)
         let now = Date()
+        func scan(_ seconds: TimeInterval) { controller.refreshIfNeeded(now: now.addingTimeInterval(seconds)); waitUntil { !controller.loading } }
+        func idleAt(_ seconds: TimeInterval) -> Bool { controller.refreshIfNeeded(now: now.addingTimeInterval(seconds)); return !controller.loading }
         controller.refreshIfNeeded(now: now)
-        controller.refreshIfNeeded(now: now.addingTimeInterval(1))
+        controller.refreshIfNeeded(now: now.addingTimeInterval(0.5))
         waitUntil { !controller.loading }
-        assert(controller.state == .missing && fixture.count == 1)
-        controller.refreshIfNeeded(now: now.addingTimeInterval(9))
-        assert(!controller.loading && fixture.count == 1) // Negative results back off.
-        controller.suspend(); controller.refreshIfNeeded(now: now.addingTimeInterval(9))
-        assert(!controller.loading && fixture.count == 1) // Closing and reopening does not defeat the back-off.
-        controller.refreshIfNeeded(now: now.addingTimeInterval(10))
-        waitUntil { !controller.loading }
-        assert(fixture.count == 2)
-        controller.refreshIfNeeded(now: now.addingTimeInterval(30))
-        assert(!controller.loading && fixture.count == 2) // The second miss waits 30s.
+        assert(controller.state == .loading && fixture.count == 1) // A new song: Music may still be bringing them in...
+        assert(idleAt(0.5))
+        scan(1); scan(2); scan(3)
+        assert(controller.state == .loading && fixture.count == 4) // ...so it is looked up every second for a while.
+        scan(4)
+        assert(controller.state == .notFetched && fixture.count == 5)
+        assert(idleAt(13) && fixture.count == 5)                  // Negative results back off.
+        controller.suspend()
+        assert(idleAt(13) && fixture.count == 5)                  // Closing and reopening does not defeat the back-off.
+        scan(14)
+        assert(fixture.count == 6)
+        assert(idleAt(30) && fixture.count == 6)                  // The second miss waits 30s.
+        fixture.written = now.addingTimeInterval(30)
+        scan(31)
+        assert(fixture.count == 7)                                // Music wrote to its cache: no waiting.
+        fixture.written = now.addingTimeInterval(31.5)
+        assert(idleAt(32) && fixture.count == 7)                  // ...but not more often than every other second,
+        scan(33.5)
+        assert(fixture.count == 8)
+        assert(idleAt(40) && fixture.count == 8)                  // and not again for a write already looked at.
         controller.requestNow()
-        controller.refreshIfNeeded(now: now.addingTimeInterval(31))
-        waitUntil { !controller.loading }
-        assert(fixture.count == 3)
+        scan(41)
+        assert(fixture.count == 9 && controller.state == .notFetched) // no flicker back to "preparing" on a repeat look
+        controller.requestNow(force: true)
+        scan(42)
+        assert(fixture.count == 10 && controller.state == .loading)   // the reload button starts over
+
+        // Asking Music to fetch: "preparing" until they land, or until the wait is over.
+        controller.expect(now: now.addingTimeInterval(50))
+        assert(controller.state == .loading)
+        scan(50); scan(55); scan(64)
+        assert(controller.state == .loading)
+        scan(66)
+        assert(controller.state == .notFetched)
+        controller.expect(now: now.addingTimeInterval(70))
+        scan(70)
+        controller.stopExpecting()
+        scan(70.5)
+        assert(controller.state == .notFetched)                      // asking failed: said at once
+        controller.expect(now: now.addingTimeInterval(80))
+        fixture.set(.noLyrics)
+        scan(80)
+        assert(controller.state == .noLyrics)                        // a definite answer is never held back
+        fixture.set(.cacheGone)
+        controller.requestNow(force: true)
+        scan(90)
+        assert(controller.state == .loading)                         // a just restarted Music has no cache for a moment
+        scan(95)
+        assert(controller.state == .cacheGone)
+
+        fixture.set(.notFetched)
         controller.accept(.document(document), for: track, request: controller.requestID)
         controller.select(other); controller.select(track)
         assert(controller.state == .document(document)) // Reopening a cached song needs no new I/O.
-        controller.refreshIfNeeded(now: now.addingTimeInterval(100))
-        assert(!controller.loading && fixture.count == 3)
+        let seen = fixture.count
+        assert(idleAt(100) && fixture.count == seen)
+        controller.expect(now: now.addingTimeInterval(100))
+        assert(controller.state == .document(document)) // nothing to ask for
         controller.requestNow(force: true)
-        controller.refreshIfNeeded(now: now.addingTimeInterval(101))
-        waitUntil { !controller.loading }
-        assert(fixture.count == 4 && controller.state == .missing) // Explicit reload bypasses a successful cached document.
+        scan(101)
+        assert(fixture.count == seen + 1 && controller.state == .notFetched) // Explicit reload bypasses a successful cached document.
         controller.select(other)
+        controller.refreshIfNeeded(now: now.addingTimeInterval(200))
         let closedRequest = controller.requestID
         controller.suspend()
         controller.accept(.document(document), for: other, request: closedRequest)
