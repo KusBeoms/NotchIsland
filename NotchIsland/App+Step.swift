@@ -33,12 +33,18 @@ extension App {
     static let announcingPlayers: Set<String> = ["com.apple.Music", "com.spotify.client"]
 
     /// How often to ask what is playing (each time a process is started): often while a card shows it, seldom while only the
-    /// wings do and the player would say so itself if anything changed.
+    /// wings do and the player would say so itself if anything changed, and hardly at all while nothing plays and no app
+    /// makes a sound (one that starts is looked up right then, see `soundChanged`).
     var musicPollInterval: TimeInterval {
         if shape == .expanded { return 2 }
-        guard let m = media, m.playing else { return 5 }
+        guard let m = media, m.playing else { return soundPlaying == false ? 60 : 5 }
         return Self.announcingPlayers.contains(m.bundleID) ? 10 : 3
     }
+
+    /// Bluetooth and the sound output announce their changes (see `airPodsChanged`), so the periodic report (each time a
+    /// process is started) is only the net under those notices. Right after one it is asked a few times: the device list,
+    /// and then the battery level, can lag behind.
+    var airPodsPollInterval: TimeInterval { Date() < airSettleUntil ? 3 : 120 }
 
     // MARK: periodic work
 
@@ -247,7 +253,7 @@ extension App {
            now.timeIntervalSince(lastPlayingAt) > 4 { media = nil }     // paused for a while: let it go
         checkMissionControl(forced: false)
         if due(&tCalendar, 15) { pollCalendar() }  // an event becomes an activity (or its alert is due) as time passes, with nothing else happening
-        if due(&tAirPods, 12) { pollAirPods() }    // system_profiler is heavy; a new output device triggers it sooner (see watchOutputDevice)
+        if due(&tAirPods, airPodsPollInterval) { pollAirPods() }    // system_profiler is heavy
 
         
         if due(&tTimerSave, 1) { saveTimerIfChanged() }

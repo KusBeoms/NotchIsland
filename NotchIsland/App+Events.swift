@@ -119,13 +119,26 @@ extension App {
     func watchMusicApps() {
         let dc = DistributedNotificationCenter.default()
         for name in ["com.apple.Music.playerInfo", "com.apple.iTunes.playerInfo", "com.spotify.client.PlaybackStateChanged"] {
-            dc.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
-                guard let s = self else { return }
-                s.musicDebounce?.invalidate()
-                let t = Timer(timeInterval: 0.35, repeats: false) { [weak s] _ in s?.pollMusic(); s?.tMusic = CFAbsoluteTimeGetCurrent() }
-                RunLoop.main.add(t, forMode: .common); s.musicDebounce = t
-            }
+            dc.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in self?.pollMusicShortly() }
         }
+    }
+
+    /// Asks what is playing once the burst of notices that told of a change is over.
+    func pollMusicShortly() {
+        musicDebounce?.invalidate()
+        let t = Timer(timeInterval: 0.35, repeats: false) { [weak self] _ in self?.pollMusic(); self?.tMusic = CFAbsoluteTimeGetCurrent() }
+        RunLoop.main.add(t, forMode: .common); musicDebounce = t
+    }
+
+    /// Some app started or stopped making a sound (see SoundMonitor.swift). One that starts while nothing is known to play
+    /// (a video in a browser, which announces nothing) is looked up at once, but never sooner than 5s after the last look:
+    /// sounds that come and go must not ask more often than the loop does while there is sound.
+    func soundChanged(_ playing: Bool?) {
+        let started = playing == true && soundPlaying == false
+        soundPlaying = playing
+        guard started, media?.playing != true, CFAbsoluteTimeGetCurrent() - tMusic >= 5 else { return }
+        tMusic = CFAbsoluteTimeGetCurrent()         // not also at the loop's next pass: the player may not have said what it plays yet
+        pollMusicShortly()
     }
 
 
@@ -154,20 +167,24 @@ extension App {
         watchVolume()                                    // listen on the new device first, then change its level
         let enabled = Settings.zeroVolumeOnOutputChange
         if enabled, !(demoVolume || demoBrightness) { SystemLevels.setVolume(0) }
-        scheduleAirPodsRefresh()
+        airPodsChanged()
     }
 
-    /// Asleep or screen off: nothing is visible, so stop the main loop entirely until the Mac wakes.
+    /// Asleep or screen off: nothing is visible, so stop the main loop and what only draws until the Mac wakes.
     func watchSleep() {
         let nc = NSWorkspace.shared.notificationCenter
         for n in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
-            nc.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.stepTimer?.invalidate(); self?.stepTimer = nil }
+            nc.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.setDisplayAsleep(true) }
         }
         for n in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
-            nc.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
-                guard let s = self, s.stepTimer == nil else { return }
-                s.scheduleStep(busy: true)
-            }
+            nc.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.setDisplayAsleep(false) }
         }
+    }
+
+    func setDisplayAsleep(_ asleep: Bool) {
+        displayAsleep = asleep
+        if asleep { stepTimer?.invalidate(); stepTimer = nil }
+        else if stepTimer == nil { scheduleStep(busy: true) }
+        refreshUI()                      // the equalizer (and its audio tap) stops or comes back: no loop does that while asleep
     }
 }

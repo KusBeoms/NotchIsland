@@ -222,7 +222,7 @@ extension App {
         }
 
         // Balance the audio subscription even when the now-playing item disappears entirely.
-        c.bodyEq.setPlaying(media?.playing == true && shape == .expanded && body == .media)
+        c.bodyEq.setPlaying(media?.playing == true && shape == .expanded && body == .media && !islandUnseen)
         // media pieces
         if let m = media {
             setText(c.titleL, m.title)

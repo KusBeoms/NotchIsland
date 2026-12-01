@@ -47,6 +47,16 @@ let compactEq = audioApp.slotItems[.media]!.detail as! EqView
 audioApp.usedViews = [compactEq]
 audioApp.refreshSlots()
 assert(isAnimating(audioApp.c.bodyEq) && isAnimating(compactEq))
+// Nobody can see the island (screen asleep, locked): the equalizer lets go of the audio tap, and takes it back after.
+func equalizers() { audioApp.populate(audioApp.c, bn: nil, kind: .media); audioApp.refreshSlots() }
+audioApp.displayAsleep = true; equalizers()
+assert(!isAnimating(audioApp.c.bodyEq) && !isAnimating(compactEq))
+audioApp.displayAsleep = false; equalizers()
+assert(isAnimating(audioApp.c.bodyEq) && isAnimating(compactEq))
+audioApp.screenLocked = true; equalizers()
+assert(!isAnimating(audioApp.c.bodyEq) && !isAnimating(compactEq))
+audioApp.screenLocked = false; equalizers()
+assert(isAnimating(audioApp.c.bodyEq) && isAnimating(compactEq))
 audioApp.media = nil
 audioApp.populate(audioApp.c, bn: nil, kind: nil)
 audioApp.refreshSlots()

@@ -155,17 +155,18 @@ final class PrivacyMonitor {
 
     // MARK: CoreAudio / CoreMediaIO plumbing
 
-    private static func audioAddress(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    // (the audio ones are shared with SoundMonitor.swift)
+    static func audioAddress(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     }
-    private static func audioIDs(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> [AudioObjectID] {
+    static func audioIDs(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> [AudioObjectID] {
         var a = audioAddress(selector), size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(object, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
         guard AudioObjectGetPropertyData(object, &a, 0, nil, &size, &ids) == noErr else { return [] }
         return ids
     }
-    private static func audioUInt32(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+    static func audioUInt32(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
         var a = audioAddress(selector), value: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
         return AudioObjectGetPropertyData(object, &a, 0, nil, &size, &value) == noErr ? value : nil
     }

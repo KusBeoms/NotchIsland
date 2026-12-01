@@ -81,9 +81,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var pointer: () -> NSPoint = { NSEvent.mouseLocation }       // tests and harnesses say where the pointer is
     var pointerInside = false, pointerOnNotch = false            // what `pointerMoved` last saw
     var islandSuppressed: Bool { mirrorHidden || screenLocked }
+    var displayAsleep = false          // the Mac or its screen sleeps (see `watchSleep`)
+    /// Nobody can see the island: what only draws (the equalizer, and with it the audio tap) stops.
+    var islandUnseen: Bool { displayAsleep || islandSuppressed }
     var mirrorHidden = false           // the built-in display is mirrored: the island's windows are off screen (see Mirroring.swift)
     var mirrorInfo: () -> [DisplayMirrorInfo]? = MirrorPolicy.current        // tests replace it
     var lux = -1.0
+    let soundMonitor = SoundMonitor()
+    var soundPlaying: Bool?            // another app is making a sound (see SoundMonitor.swift); nil: cannot tell
     var media: Media? {
         didSet {
             if oldValue?.trackID != media?.trackID { cancelPendingSeek() }
@@ -174,6 +179,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var airRefreshWork: DispatchWorkItem?
     var airRefreshPending = false
     var airFailures = 0
+    var airSettleUntil = Date.distantPast      // a Bluetooth or output notice is recent: the report is asked often until then
     var lastAudibleVolume: Float = 0.5
     var alertText: String?
     var alertSymbol = "bell.fill"                 // the alert card's icon (what the alert is about) and its colour
@@ -372,8 +378,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         refreshUI()
         scheduleStep(busy: true)
-        airMonitor.onChange = { [weak self] in self?.scheduleAirPodsRefresh() }
+        airMonitor.onChange = { [weak self] in self?.airPodsChanged() }
         airMonitor.start()
+        soundMonitor.onChange = { [weak self] playing in self?.soundChanged(playing) }
+        soundMonitor.start()
         privacyMonitor.onChange = { [weak self] state in
             self?.privacy = state; self?.refreshUI(); self?.applyShape()
         }
@@ -409,7 +417,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         islandShortcut.start()
         accessibilityLabels()
         let n0 = CFAbsoluteTimeGetCurrent()          // stagger the first polls so launch does not run every helper at once
-        tMusic = n0 - 4; tAirPods = n0 - 25; tFiles = n0; tVolume = n0; tBattery = n0
+        tMusic = 0; tAirPods = n0 - 119; tFiles = n0; tVolume = n0; tBattery = n0     // what plays at once, AirPods a second later
         tPasteSweep = n0 - 6 * 3600 + 60         // old pasted files are swept a minute in, after renamed ones have been found again
     }
 }

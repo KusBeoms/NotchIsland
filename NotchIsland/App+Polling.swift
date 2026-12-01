@@ -56,6 +56,13 @@ extension App {
         if isActive(.calendar) != actOrder.contains(.calendar) { refreshUI(); applyShape() }
     }
 
+    /// A Bluetooth or sound output notice: look now, and keep looking for a moment (see `airPodsPollInterval`).
+    func airPodsChanged() {
+        airSettleUntil = Date().addingTimeInterval(12)
+        tAirPods = CFAbsoluteTimeGetCurrent()
+        scheduleAirPodsRefresh()
+    }
+
     func scheduleAirPodsRefresh(after delay: TimeInterval = 0.6) {
         airRefreshWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.pollAirPods() }

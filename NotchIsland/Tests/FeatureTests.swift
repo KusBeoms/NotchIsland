@@ -713,6 +713,36 @@ assert(rateApp.musicPollInterval == 10)
 rateApp.media?.bundleID = "com.google.Chrome"; assert(rateApp.musicPollInterval == 3)
 rateApp.media?.playing = false; assert(rateApp.musicPollInterval == 5)
 rateApp.media = nil; assert(rateApp.musicPollInterval == 5)
+// no app makes a sound: hardly ever asked, unless something is known to play or a card is open
+rateApp.soundPlaying = false; assert(rateApp.musicPollInterval == 60)
+rateApp.soundPlaying = true; assert(rateApp.musicPollInterval == 5)
+rateApp.soundPlaying = false
+rateApp.media = track(bundle: "com.apple.Music"); assert(rateApp.musicPollInterval == 10)
+rateApp.media?.playing = false; assert(rateApp.musicPollInterval == 60)
+rateApp.media = nil
+// a sound that starts is looked up at once ...
+rateApp.tMusic = 0; rateApp.soundChanged(true)
+assert(rateApp.soundPlaying == true && rateApp.musicDebounce?.isValid == true && rateApp.tMusic > 0)
+rateApp.musicDebounce?.invalidate(); rateApp.musicDebounce = nil
+// ... but sounds that come and go do not ask more often than every 5s, and none is needed while something plays
+rateApp.soundChanged(false); rateApp.soundChanged(true); assert(rateApp.musicDebounce == nil)
+rateApp.soundChanged(false); rateApp.tMusic = 0; rateApp.media = track(); rateApp.soundChanged(true)
+assert(rateApp.musicDebounce == nil)
+// AirPods: the report is a safety net, asked often only right after a Bluetooth or output notice
+assert(rateApp.airPodsPollInterval == 120)
+rateApp.airPodsChanged(); assert(rateApp.airPodsPollInterval == 3)
+rateApp.airRefreshWork?.cancel()                                                          // no real report in a test
+rateApp.airSettleUntil = .distantPast; assert(rateApp.airPodsPollInterval == 120)
+// a sleeping screen stops the loop and the equalizer, also when an event redraws meanwhile; waking brings both back
+let sleepApp = makeTestApp()
+sleepApp.media = track(); sleepApp.refreshUI(); sleepApp.applyShape(); sleepApp.refreshUI()
+let sleepEq = sleepApp.slotItems[.media]!.detail as! EqView
+assert(sleepApp.shape == .activity && isAnimating(sleepEq))
+sleepApp.setDisplayAsleep(true); assert(sleepApp.stepTimer == nil && !isAnimating(sleepEq))
+sleepApp.refreshUI(); assert(!isAnimating(sleepEq))
+sleepApp.setDisplayAsleep(false); assert(sleepApp.stepTimer != nil && isAnimating(sleepEq))
+sleepApp.stepTimer?.invalidate(); sleepApp.stepTimer = nil
+sleepApp.media = nil; sleepApp.refreshUI(); assert(!isAnimating(sleepEq))
 // silence: rebuild the tap soon, then ever more seldom
 assert(AudioLevels.silencePatience(restarts: 0) == 6 && AudioLevels.silencePatience(restarts: 1) == 12)
 assert(AudioLevels.silencePatience(restarts: 3) == 48 && AudioLevels.silencePatience(restarts: 100) == 60)

@@ -75,7 +75,7 @@ extension App {
         }
         if let it = slotItem(.media), let art = it.icon as? ArtView, let eq = it.detail as? EqView {
             art.setImage(artwork); eq.color = artColor
-            eq.setPlaying(media?.playing == true && usedViews.contains(where: { $0 === eq }))
+            eq.setPlaying(media?.playing == true && !islandUnseen && usedViews.contains(where: { $0 === eq }))
         }
         if let it = slotItem(.timer), let l = it.detail as? NSTextField {
             setText(l, timer.text())
