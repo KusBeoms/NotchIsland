@@ -521,6 +521,7 @@ final class Content: Flip {
         // While the lyrics are shown the toggle moves to the card's top corner, where the other controls are hidden.
         lyricsB.frame = lyricsVisible ? NSRect(x: w - pad - 24, y: top - 2, width: 24, height: 28)
                                       : NSRect(x: w - pad - 24, y: cy + 6, width: 24, height: 28)
+        if lyricsVisible { lyricsPane.cornerButton = lyricsB.frame.offsetBy(dx: -lyricsPane.frame.minX, dy: -lyricsPane.frame.minY) }
         if slideSideColumn {
             slideSideColumn = false
             if let card = cards[.media], window != nil, oldArt.width > 0 {

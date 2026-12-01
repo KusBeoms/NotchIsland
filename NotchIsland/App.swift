@@ -94,7 +94,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var lyrics = LyricsController()
     var musicLyricsRequest: (@escaping (MusicLyricsRequest.Outcome) -> Void) -> Void = MusicLyricsRequest.perform   // tests replace it
     var lyricsRequested = false {
-        didSet { if oldValue && !lyricsRequested { lyrics.suspend() } }
+        didSet {
+            if oldValue && !lyricsRequested { lyrics.suspend() }
+            if !oldValue && lyricsRequested { c.lyricsPane.resetBrowsing() }      // opened again: not where it was left scrolled
+        }
     }
     var supportsLyrics: Bool { media?.bundleID == "com.apple.Music" }
     var lyricsTrack: LyricsTrack? {
@@ -228,6 +231,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var playHoldUntil = Date.distantPast        // right after a play / pause tap the poll may still report the old state
     var seekHoldUntil = Date.distantPast        // right after a seek the poll still reports the old position: ignore it
     var seekTimer: Timer?
+    var sendSeek: (Double) -> Void = sendMediaSeek          // tests replace it
 
     // state of App+Events.swift
     var volDev = AudioObjectID(0)
@@ -268,13 +272,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rowView.onRelease = { [weak self] inside in self?.pressEnded(inside: inside) }
         wire(c.prevB, #selector(prevTapped)); wire(c.playB, #selector(playPauseTapped)); wire(c.nextB, #selector(nextTapped))
         wire(c.lyricsB, #selector(lyricsTapped))
-        c.lyricsPane.onReload = { [weak self] in
-            guard let self else { return }
-            self.lyrics.requestNow(force: true)
-            self.lyrics.refreshIfNeeded()
-            self.refreshUI()
-        }
-        c.lyricsPane.onRequest = { [weak self] in self?.fetchLyricsTapped() }
+        wireLyricsPane()
         lyrics.onChange = { [weak self] in
             guard let self else { return }
             self.refreshUI(); self.applyShape()

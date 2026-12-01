@@ -46,7 +46,7 @@ extension App {
         if pressedWhileExpanded {                    // already open: the release (a tap) closes it ...
             if cardKind == .media && supportsLyrics && body == .media && !overRealNotch {    // ... but holding a music card toggles the lyrics
                 longPressTimer?.invalidate()
-                let t = Timer(timeInterval: 0.45, repeats: false) { [weak self] _ in
+                let t = Timer(timeInterval: LyricsPanelView.holdDelay, repeats: false) { [weak self] _ in
                     guard let s = self, s.pressedWhileExpanded, s.shape == .expanded, s.body == .media, s.supportsLyrics else { return }
                     guard s.frame(for: s.shape).insetBy(dx: -40, dy: -40).contains(NSEvent.mouseLocation) else { return }   // dragged away
                     s.lyricsHoldFired = true
@@ -199,6 +199,18 @@ extension App {
             lyrics.refreshIfNeeded()
         }
         refreshUI(); applyShape()
+    }
+
+    /// The buttons of the lyrics pane, and a tap on one of its lines.
+    func wireLyricsPane() {
+        c.lyricsPane.onReload = { [weak self] in
+            guard let self else { return }
+            self.lyrics.requestNow(force: true)
+            self.lyrics.refreshIfNeeded()
+            self.refreshUI()
+        }
+        c.lyricsPane.onRequest = { [weak self] in self?.fetchLyricsTapped() }
+        c.lyricsPane.onSeek = { [weak self] start in self?.seekToLyric(start) }
     }
 
     /// "가사 불러오기": have Music show its lyrics, then wait for them to reach its cache.

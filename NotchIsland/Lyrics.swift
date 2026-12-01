@@ -137,6 +137,8 @@ struct LyricsLine: Equatable {
     var end: TimeInterval?
     var text: String
     var words: [LyricsWord] = []
+    /// Sung from the second side of a duet: shown right-aligned.
+    var trailing = false
     /// Apple timing spans can contain several characters; interpolate whole composed characters within each span.
     var characterTimings: [LyricsWord] {
         var ranges: [NSRange] = []
@@ -174,6 +176,17 @@ struct LyricsDocument: Equatable {
     var plainText: String
     var songwriters: [String] = []
     var hasUntimedLines = false
+    var trailingPlainLines: Set<Int> = []    // which lines of `plainText` are sung from the second side
+
+    /// Only fully timed lyrics move with the song; anything else is a list to be read by scrolling.
+    var followsPlayback: Bool { !lines.isEmpty && !hasUntimedLines }
+    /// Every line in document order, without timing.
+    var readingLines: [LyricsLine] {
+        plainText.components(separatedBy: "\n").enumerated().map {
+            LyricsLine(start: 0, end: nil, text: $0.element, trailing: trailingPlainLines.contains($0.offset))
+        }
+    }
+    var isTwoSided: Bool { !trailingPlainLines.isEmpty || lines.contains(where: \.trailing) }
 
     func index(at time: TimeInterval) -> Int {
         var low = 0, high = lines.count
@@ -204,27 +217,52 @@ struct LyricsSlot: Equatable {
 }
 
 /// A long rest is a stationary countdown row between the finished and upcoming sentence.
+/// Lines may overlap (duets): the list moves slightly ahead of the song, while highlighting keeps to the playback clock.
 struct LyricsTimeline {
+    /// The list moves on this long before the next line begins.
+    static let scrollLead = 0.1
     let slots: [LyricsSlot]
+    private let ends: [Double]        // when each slot is really over
+    private let quietFrom: [Double]   // the latest end of any line up to this slot: a long note can outlast newer lines
+    private let cluster: [Int]        // the first slot of the run of lines heard together that this slot belongs to
     init(document: LyricsDocument, duration: Double? = nil) {
-        var result: [LyricsSlot] = []
+        var result: [LyricsSlot] = [], ends: [Double] = [], quietFrom: [Double] = [], cluster: [Int] = []
+        var quiet = 0.0
+        var members: [(start: Double, end: Double)] = []      // the cluster being built
+        func add(_ slot: LyricsSlot, end: Double, cluster first: Int? = nil) {
+            cluster.append(first ?? result.count)
+            result.append(slot); ends.append(end); quietFrom.append(quiet)
+        }
         if let first = document.lines.first, first.start >= 5 {
-            result.append(LyricsSlot(kind: .waiting, start: 0, end: first.start))
+            add(LyricsSlot(kind: .waiting, start: 0, end: first.start), end: first.start)
         }
         for (index, line) in document.lines.enumerated() {
-            result.append(LyricsSlot(kind: .line(index), start: line.start, end: line.end))
-            if index + 1 < document.lines.count, let end = line.end,
-               document.lines[index + 1].start - end >= 5 {
-                result.append(LyricsSlot(kind: .waiting, start: end, end: document.lines[index + 1].start))
+            let end = line.end ?? document.lines.dropFirst(index + 1).first { $0.start > line.start }?.start
+                ?? duration.flatMap { $0 > line.start ? $0 : nil } ?? (line.start + 5)
+            let sung = (start: line.start, end: end)
+            let joins = members.contains { Self.together($0, sung) }
+            if !joins { members = [] }
+            members.append(sung)
+            quiet = max(quiet, end)
+            add(LyricsSlot(kind: .line(index), start: line.start, end: line.end), end: end,
+                cluster: joins ? cluster.last : nil)
+            if index + 1 < document.lines.count, document.lines[index + 1].start - quiet >= 5 {
+                add(LyricsSlot(kind: .waiting, start: quiet, end: document.lines[index + 1].start),
+                    end: document.lines[index + 1].start)
             }
         }
-        if let last = document.lines.last {
-            let finish = last.end ?? duration.flatMap { $0 > last.start ? $0 : nil } ?? (last.start + 5)
-            let creditStart = duration.flatMap { $0 >= finish ? min($0, finish + 0.8) : nil } ?? (finish + 0.8)
-            result.append(LyricsSlot(kind: .credits, start: creditStart, end: nil))
+        if !document.lines.isEmpty {
+            let creditStart = duration.flatMap { $0 >= quiet ? min($0, quiet + 0.8) : nil } ?? (quiet + 0.8)
+            add(LyricsSlot(kind: .credits, start: creditStart, end: nil), end: .greatestFiniteMagnitude)
         }
-        slots = result
+        slots = result; self.ends = ends; self.quietFrom = quietFrom; self.cluster = cluster
     }
+    /// Heard together: overlapping for a real stretch, not just by the tail of a held syllable.
+    static func together(_ a: (start: Double, end: Double), _ b: (start: Double, end: Double)) -> Bool {
+        let overlap = min(a.end, b.end) - max(a.start, b.start)
+        return overlap > 0 && (overlap >= 1 || overlap >= 0.5 * min(a.end - a.start, b.end - b.start))
+    }
+    func joinsPrevious(_ slot: Int) -> Bool { slots.indices.contains(slot) && cluster[slot] < slot }
     func index(at time: Double) -> Int {
         var low = 0, high = slots.count
         while low < high {
@@ -233,13 +271,36 @@ struct LyricsTimeline {
         }
         return max(0, low - 1)
     }
+    /// The slots framed together: the one the list is moving to, and any line heard with it that is still going.
+    func focus(at time: Double) -> ClosedRange<Int> {
+        guard !slots.isEmpty else { return 0...0 }
+        let newest = index(at: time + Self.scrollLead)
+        return ((cluster[newest]..<newest).first { ends[$0] > time } ?? newest)...newest
+    }
+    /// Where the list should be, in slot units.
     func position(at time: Double) -> Double {
         guard !slots.isEmpty else { return 0 }
-        let i = index(at: time)
-        guard i + 1 < slots.count, case .line = slots[i].kind, case .line = slots[i + 1].kind,
-              let end = slots[i].end, slots[i + 1].start - end > 0.3, time > end else { return Double(i) }
-        let f = min(1, max(0, (time - end) / (slots[i + 1].start - end)))
-        return Double(i) + f * f * (3 - 2 * f)
+        let focus = focus(at: time)
+        if focus.count > 1 { return Double(focus.lowerBound + focus.upperBound) / 2 }
+        let i = focus.upperBound
+        guard i + 1 < slots.count, case .line = slots[i].kind, case .line = slots[i + 1].kind else { return Double(i) }
+        let quiet = quietFrom[i], arrival = slots[i + 1].start - Self.scrollLead
+        guard arrival - quiet > 0.3, time > quiet else { return Double(i) }
+        return Double(i) + LyricsWord.smoothstep((time - quiet) / (arrival - quiet))
+    }
+    /// 0...1: how strongly the row of `slot` is lit. A line stays lit while it is sung, even after newer lines have begun;
+    /// otherwise the light goes with the list's position, except that a finished line yields to whatever is sung now.
+    func emphasis(of slot: Int, at time: Double, position: Double) -> Double {
+        let near = max(0, 1 - abs(Double(slot) - position))
+        guard slots.indices.contains(slot), case .line = slots[slot].kind else { return near }
+        let start = slots[slot].start, end = ends[slot]
+        let held = time < start ? 0 : min(LyricsWord.smoothstep((time - start) / 0.2),
+                                          1 - LyricsWord.smoothstep((time - end) / 0.3))
+        let yields = time >= end && slots.indices.contains { other in
+            guard other != slot, case .line = slots[other].kind else { return false }
+            return slots[other].start <= time && time < ends[other]
+        }
+        return yields ? held : max(near, held)
     }
     static func dotBrightness(at time: Double, start: Double, end: Double) -> [Double] {
         let phase = min(1, max(0, (time - start) / max(0.01, end - start))) * 3
@@ -291,22 +352,33 @@ enum AppleLyricsParser {
         parser.shouldResolveExternalEntities = false
         parser.delegate = delegate
         guard parser.parse(), delegate.sawTTML else { return nil }
-        let sorted = delegate.lines.sorted { $0.start < $1.start }
-        var lines: [LyricsLine] = []
-        for line in sorted {
-            if let last = lines.last, last.start == line.start {
-                let offset = (last.text as NSString).length + 3
-                lines[lines.count - 1].text += " · " + line.text
-                lines[lines.count - 1].words += line.words.map {
-                    LyricsWord(start: $0.start, end: $0.end, range: NSRange(location: $0.range.location + offset, length: $0.range.length))
-                }
-                lines[lines.count - 1].end = [last.end, line.end].compactMap { $0 }.max()
-            } else { lines.append(line) }
+        let right = rightSide(declared: delegate.agents, singing: delegate.plainAgents)
+        // Voices that begin together stay separate lines, in document order.
+        var lines = delegate.lines.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }
+            .map { offset, line in
+                var line = line
+                line.trailing = delegate.lineAgents[offset].map(right.contains) ?? false
+                return line
+            }
+        for i in lines.indices where lines[i].end == nil {
+            lines[i].end = lines.dropFirst(i + 1).first { $0.start > lines[i].start }?.start
         }
-        for i in lines.indices where lines[i].end == nil && i + 1 < lines.count { lines[i].end = lines[i + 1].start }
         let plain = delegate.plain.joined(separator: "\n")
         guard !plain.isEmpty else { return nil }
-        return LyricsDocument(lines: lines, plainText: plain, songwriters: delegate.songwriters, hasUntimedLines: delegate.hasUntimedLines)
+        let trailingPlain = delegate.plainAgents.enumerated().filter { $0.element.map(right.contains) ?? false }.map(\.offset)
+        return LyricsDocument(lines: lines, plainText: plain, songwriters: delegate.songwriters,
+                              hasUntimedLines: delegate.hasUntimedLines, trailingPlainLines: Set(trailingPlain))
+    }
+
+    /// The voices shown on the right: every second person, counted over those who sing, in the order the song declares
+    /// them (undeclared ones after, as they come in). Groups and other voices stay on the left.
+    private static func rightSide(declared: [(id: String, type: String?)], singing: [String?]) -> Set<String> {
+        var order: [String] = []
+        for agent in singing.compactMap({ $0 }) where !order.contains(agent) { order.append(agent) }
+        let known = Set(declared.map(\.id))
+        let people = declared.filter { $0.type != "group" && $0.type != "other" && order.contains($0.id) }.map(\.id)
+            + order.filter { !known.contains($0) }
+        return Set(people.enumerated().filter { $0.offset % 2 == 1 }.map(\.element))
     }
 
     private final class Delegate: NSObject, XMLParserDelegate {
@@ -324,6 +396,10 @@ enum AppleLyricsParser {
         var sawTTML = false
         var lines: [LyricsLine] = []
         var plain: [String] = []
+        var agents: [(id: String, type: String?)] = []     // the voices the song declares
+        var lineAgents: [String?] = []                     // who sings each of `lines`
+        var plainAgents: [String?] = []                    // ... and each of `plain`
+        private var agent: String?
         var songwriters: [String] = []
         var hasUntimedLines = false
         private var writerDepth: Int?
@@ -341,9 +417,11 @@ enum AppleLyricsParser {
             if name == "tt" { sawTTML = true }
             if name == "body" { inBody = true }
             if name == "songwriter", !inBody { writerDepth = depth; writerText = "" }
+            if name == "agent", !inBody, let id = attributes["xml:id"] ?? attributes["id"] { agents.append((id, attributes["type"])) }
             guard inBody else { return }
             if name == "p" {
                 inLine = true; text = ""; pendingSpace = false; spans = []; words = []
+                agent = attributes["ttm:agent"] ?? attributes["agent"]
                 start = AppleLyricsParser.time(attributes["begin"])
                 end = AppleLyricsParser.time(attributes["end"])
                 if end == nil, let start, let duration = AppleLyricsParser.time(attributes["dur"]) { end = start + duration }
@@ -412,7 +490,7 @@ enum AppleLyricsParser {
             }
             if name == "p", inLine {
                 if !text.isEmpty {
-                    plain.append(text)
+                    plain.append(text); plainAgents.append(agent)
                     if let start {
                         words.sort { $0.start == $1.start ? $0.range.location < $1.range.location : $0.start < $1.start }
                         let timedWords = words.enumerated().map { index, word in
@@ -421,6 +499,7 @@ enum AppleLyricsParser {
                             return LyricsWord(start: word.start, end: max(word.start + 0.01, wordEnd), range: word.range)
                         }
                         lines.append(LyricsLine(start: start, end: end.flatMap { $0 > start ? $0 : nil }, text: text, words: timedWords))
+                        lineAgents.append(agent)
                     } else { hasUntimedLines = true }
                 }
                 inLine = false

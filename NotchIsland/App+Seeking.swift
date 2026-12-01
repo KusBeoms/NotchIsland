@@ -4,7 +4,7 @@ import AudioToolbox
 import CoreAudio
 import IOKit.ps
 
-// MARK: - Progress bar drag / sideways scroll seeking on the music card.
+// MARK: - Seeking: progress bar drag, sideways scroll on the music card, a tap on a lyric line.
 
 extension App {
     // MARK: seeking (progress bar drag, or sideways scrolling on the music card)
@@ -38,13 +38,26 @@ extension App {
     }
 
     func commitSeek() {
-        guard let f = seekFraction, let target = seekTrack, var m = media,
+        guard let f = seekFraction, let target = seekTrack, let m = media,
               target == m.trackID, m.duration > 0 else { cancelPendingSeek(); return }
+        seek(to: Double(f) * m.duration)
+    }
+
+    /// Moves the playing track to `position` (playing or paused as it was) and shows it there at once.
+    func seek(to position: TimeInterval) {
+        guard var m = media else { return }
         cancelPendingSeek()
-        let pos = Double(f) * m.duration
-        sendMediaSeek(pos)
-        m.elapsed = pos; m.readAt = Date(); media = m
+        sendSeek(position)
+        m.elapsed = position; m.readAt = Date(); media = m
         seekHoldUntil = Date().addingTimeInterval(1.5)
         refreshUI()
+    }
+
+    /// A tap on a line of the lyrics: play from where it begins. (The very time of the line is sent, not a fraction of the
+    /// track: rounding could land a hair before it, on the line above.)
+    func seekToLyric(_ start: TimeInterval) {
+        guard supportsLyrics, let m = media, m.duration > 0 else { return }
+        seek(to: min(m.duration, max(0, start)))
+        c.lyricsPane.seeked(to: lyricsPlaybackTime, playing: m.playing)
     }
 }

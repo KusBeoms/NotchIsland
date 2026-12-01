@@ -79,7 +79,9 @@ assert(liftedWord.scale(at: 6, emphasis: 1, reduceMotion: false) == 1)
         assert(document.window(at: 0).current == "First line")
         assert(document.window(at: 1).current == "First line")
         assert(document.window(at: 4) == LyricsWindow(current: "First line", next: "Second & final line"))
-        assert(document.position(at: 3) == 0 && document.position(at: 4) == 0.5 && document.position(at: 5) == 1)
+        // The list glides over the pause and arrives `scrollLead` before the next line is sung.
+        assert(LyricsTimeline.scrollLead == 0.1)
+        assert(document.position(at: 3) == 0 && abs(document.position(at: 3.95) - 0.5) < 0.00001 && document.position(at: 4.9) == 1)
         assert(document.position(at: 3.5) < document.position(at: 4.5))
         assert(document.window(at: 5).current == "Second & final line")
         assert(document.window(at: 8).current == "Second & final line")
@@ -105,7 +107,9 @@ assert(liftedWord.scale(at: 6, emphasis: 1, reduceMotion: false) == 1)
         let cdata = AppleLyricsParser.parse("<tt><body><p begin='1s'><![CDATA[한 줄]]></p></body></tt>")!
         assert(cdata.lines[0].text == "한 줄")
         let sameStart = AppleLyricsParser.parse("<tt><body><p begin='1s'>Voice A</p><p begin='1s'>Voice B</p><p begin='3s'>Next</p></body></tt>")!
-        assert(sameStart.lines.count == 2 && sameStart.lines[0].end == 3)
+        assert(sameStart.lines.map(\.text) == ["Voice A", "Voice B", "Next"])     // voices stay separate lines, in order
+        assert(sameStart.lines[0].end == 3 && sameStart.lines[1].end == 3)
+        assert(LyricsTimeline(document: sameStart).focus(at: 1.5) == 0...1)
         let external = "<!DOCTYPE tt [<!ENTITY external SYSTEM 'file:///nonexistent/lyrics-secret'>]><tt><body><p>&external;</p></body></tt>"
         assert(AppleLyricsParser.parse(external) == nil)
 
@@ -113,7 +117,8 @@ assert(liftedWord.scale(at: 6, emphasis: 1, reduceMotion: false) == 1)
         assert(writers.songwriters == ["Choi Yu Ree"])
         let noGap = LyricsDocument(lines: [LyricsLine(start: 0, end: 1, text: "A"), LyricsLine(start: 1, end: 2, text: "B")], plainText: "A B")
         let noGapTimeline = LyricsTimeline(document: noGap)
-        assert(noGapTimeline.position(at: 0.9) == 0 && noGapTimeline.position(at: 1) == 1)
+        assert(noGapTimeline.position(at: 0.85) == 0 && noGapTimeline.position(at: 0.91) == 1)     // moves on early...
+        assert(noGapTimeline.emphasis(of: 0, at: 0.95, position: 1) == 1)                           // ...while still lit as it is sung
         var follower = LyricsScrollFollower()
         follower.reset(to: 0)
         for _ in 0..<60 {
@@ -166,6 +171,60 @@ assert(liftedWord.scale(at: 6, emphasis: 1, reduceMotion: false) == 1)
         assert(dotsMiddle[0] > dotsMiddle[1] && dotsMiddle[1] > dotsMiddle[2])
         let intro = LyricsTimeline(document: LyricsDocument(lines: [LyricsLine(start: 10, end: 12, text: "Intro")], plainText: "Intro"))
         assert(intro.slots.first?.kind == .waiting && intro.position(at: 9) == 0)
+
+        // Duets: every second person who sings is on the right, in the declared order; groups and others stay left.
+        func voiced(_ body: String) -> LyricsDocument {
+            AppleLyricsParser.parse("<tt xmlns='http://www.w3.org/ns/ttml' xmlns:ttm='http://www.w3.org/ns/ttml#metadata'><head><metadata>"
+                + "<ttm:agent type='person' xml:id='v1'/><ttm:agent type='other' xml:id='v2000'/><ttm:agent type='person' xml:id='v2'/>"
+                + "<ttm:agent type='person' xml:id='v3'/><ttm:agent type='group' xml:id='v1000'/></metadata></head><body><div>"
+                + body + "</div></body></tt>")!
+        }
+        func sung(_ agent: String, _ begin: Int, _ text: String) -> String {
+            "<p begin='\(begin)s' end='\(begin + 1)s' ttm:agent='\(agent)'>\(text)</p>"
+        }
+        let trio = voiced(sung("v2000", 0, "Hey") + sung("v2", 1, "B") + sung("v1", 2, "A") + sung("v3", 3, "C") + sung("v1000", 4, "All"))
+        assert(trio.lines.map(\.trailing) == [false, true, false, false, false])     // v1 left although v2 sings first
+        assert(trio.trailingPlainLines == [1] && trio.isTwoSided && trio.followsPlayback)
+        let pair = voiced(sung("v1", 0, "A") + sung("v3", 1, "C"))                  // a voice that does not sing takes no side
+        assert(pair.lines.map(\.trailing) == [false, true])
+        let solo = voiced(sung("v1", 0, "A") + sung("v1", 1, "A again"))
+        assert(!solo.isTwoSided && !document.isTwoSided)
+        // Partly or wholly untimed lyrics are a list to read, every line with its side.
+        let list = voiced("<p ttm:agent='v1'>One</p><p ttm:agent='v2'>Two</p>")
+        assert(!list.followsPlayback && list.readingLines.map(\.text) == ["One", "Two"])
+        assert(list.readingLines.map(\.trailing) == [false, true])
+        assert(!mixed.followsPlayback && mixed.readingLines.map(\.text) == ["Timed", "Untimed"])
+
+        // Two lines sung at once are framed together and both stay lit; the tail of a held syllable changes nothing.
+        func timeline(_ spans: [(Double, Double)]) -> LyricsTimeline {
+            let lines = spans.enumerated().map { LyricsLine(start: $0.element.0, end: $0.element.1, text: "\($0.offset)") }
+            return LyricsTimeline(document: LyricsDocument(lines: lines, plainText: lines.map(\.text).joined(separator: "\n")))
+        }
+        let duet = timeline([(0, 4), (2, 5), (9, 10)])
+        assert(duet.joinsPrevious(1) && !duet.joinsPrevious(0) && !duet.joinsPrevious(2))
+        assert(duet.focus(at: 1.8) == 0...0 && duet.focus(at: 1.95) == 0...1)           // framed a moment before the second voice
+        assert(duet.position(at: 2.5) == 0.5)
+        for time in [2.5, 3.0, 3.9] {
+            assert(duet.emphasis(of: 0, at: time, position: 0.5) == 1 && duet.emphasis(of: 1, at: time, position: 0.5) == 1)
+        }
+        assert(duet.focus(at: 4) == 1...1)                                           // the first voice is done
+        assert(duet.emphasis(of: 0, at: 4.4, position: 0.5) == 0 && duet.emphasis(of: 1, at: 4.4, position: 1) == 1)
+        let tail = timeline([(0, 4), (3.7, 6)])
+        assert(!tail.joinsPrevious(1) && tail.focus(at: 3.8) == 1...1 && tail.position(at: 3.65) == 1)
+        assert(tail.emphasis(of: 0, at: 3.9, position: 1) == 1)                       // still being sung: still lit
+        assert(tail.emphasis(of: 0, at: 4.5, position: 0.7) == 0)                     // finished while the next one is sung
+        // A long note outlasting two short lines: the line between them gives up its light, the note keeps its own.
+        let held = timeline([(0, 7), (1, 2.5), (3, 5)])
+        assert(held.joinsPrevious(1) && held.joinsPrevious(2) && held.focus(at: 3.5) == 0...2 && held.position(at: 3.5) == 1)
+        assert(held.emphasis(of: 0, at: 3.5, position: 1) == 1 && held.emphasis(of: 2, at: 3.5, position: 1) == 1)
+        assert(held.emphasis(of: 1, at: 3.5, position: 1) == 0)
+        assert(held.focus(at: 5.5) == 0...2 && held.focus(at: 7) == 2...2)
+        // Rests and credits wait for the longest note, not just for the last line to begin or end.
+        let outlasting = timeline([(0, 12), (2, 3), (13, 14)])
+        assert(!outlasting.slots.contains { $0.kind == .waiting })
+        assert(timeline([(0, 12), (2, 3)]).slots.last!.start == 12.8)
+        assert(timeline([(0, 12), (2, 3), (20, 21)]).slots.first { $0.kind == .waiting }!.start == 12)
+        assert(LyricsTimeline.together((0, 1.09), (0.09, 1.09)) && !LyricsTimeline.together((0, 5.09), (4.33, 8.54)))
 
         // Pausing releases presentation motion without advancing the karaoke clock.
         var envelope = LyricsMotionEnvelope()
