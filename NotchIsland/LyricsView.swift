@@ -30,8 +30,11 @@ final class LyricRowView: NSView {
         let font = NSFont.systemFont(ofSize: 16, weight: .semibold) as CTFont
         return CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
     }()
+    /// Pixels per point of this view, including the island's scaling (see UIScale.swift).
+    private var pixelScale: CGFloat { window == nil ? 2 : convertToBacking(NSSize(width: 1, height: 1)).width }
+
     private var needsShape: Bool {
-        cachedWidth != bounds.width || cachedHeight != bounds.height || cachedScale != (window?.backingScaleFactor ?? 2)
+        cachedWidth != bounds.width || cachedHeight != bounds.height || cachedScale != pixelScale
     }
     private var time: TimeInterval = 0
     private var emphasis: Double = 1
@@ -141,7 +144,7 @@ final class LyricRowView: NSView {
         return max(1, min(maximumLines, measuredLines))
     }
     private func shapeText() {
-        cachedWidth = bounds.width; cachedHeight = bounds.height; cachedScale = window?.backingScaleFactor ?? 2
+        cachedWidth = bounds.width; cachedHeight = bounds.height; cachedScale = pixelScale
         characters = []; pageOffsets = []; completedPausedPage = nil; lastMotionFrame = nil
         guard let (lines, origins) = Self.wrap(lyric.text, width: bounds.width) else { return }
         let count = min(maximumLines, lines.count)

@@ -948,3 +948,25 @@ turnApp.dialDragged(0, 2)
 turnApp.lastScrollAt = .distantPast; turnApp.applyShape()
 assert(!turnApp.scrollHolding && turnApp.holdH == 0)                              // then the island takes the card's size
 print("Dial feel checks passed")
+
+// More Space / Larger Text: the same design layout, shown scaled about the notch.
+do {
+    let plain = makeTestApp(), scaled = makeTestApp()
+    scaled.scaleProbe = { _ in 1.25 }
+    let k: CGFloat = 1.25, mid = scaled.screen.frame.midX, top = scaled.screen.frame.maxY
+    assert(abs(scaled.notchW * k - plain.notchW) < 0.01)                         // the same hardware notch
+    let shown = scaled.toScreen(scaled.frame(for: .expanded))
+    assert(abs(shown.width - scaled.expandedSize().w * k) < 0.01 && abs(shown.midX - mid) < 0.6 && abs(shown.maxY - top) < 0.01)
+    let p = NSPoint(x: mid + 100, y: top - 40)
+    assert(abs(scaled.toDesign(p).x - (mid + 80)) < 0.01 && abs(scaled.toDesign(p).y - (top - 32)) < 0.01)
+    scaled.pointer = { NSPoint(x: mid + scaled.notchW * k / 2 - 1, y: top - 1) }  // just inside the notch on screen
+    scaled.notchPointerProbe = nil
+    assert(scaled.overRealNotch)
+    scaled.makeIsland()
+    let canvas = scaled.view.superview!
+    assert(canvas is CanvasView && abs(canvas.frame.width / canvas.bounds.width - k) < 0.01)
+    let inWindow = scaled.view.convert(scaled.view.bounds, to: nil)
+    assert(abs(inWindow.width - scaled.view.frame.width * k) < 0.5)
+    scaled.link?.invalidate(); scaled.panel.orderOut(nil)
+    print("Display scaling checks passed")
+}

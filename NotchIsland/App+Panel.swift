@@ -31,7 +31,7 @@ extension App {
     /// Big enough for every island there can be (the pasted note is the tallest, up to 60% of the screen), with the swell and
     /// the shadow around it. Centred on the notch and hanging from the top of the screen.
     func canvasFrame() -> NSRect {
-        let f = screen.frame
+        let f = designScreen
         let width = min(f.width, ceil(max(NoteView.maxWidth, expandedCardWidth, notchW + 2 * 110) * 1.1) + 2 * ShadowView.pad)
         let height = min(f.height, ceil(max(f.height * 0.6, notchH + 190) * 1.1) + ShadowView.pad)
         return NSRect(x: (f.midX - width / 2).rounded(), y: f.maxY - height, width: width.rounded(), height: height.rounded())
@@ -39,8 +39,10 @@ extension App {
 
     /// The window, the island in it with its shadow, the springs and the display link that drives them.
     func makeIsland() {
-        panel = makePanel(canvasFrame())
-        let canvas = CanvasView(frame: NSRect(origin: .zero, size: panel.frame.size))
+        panel = makePanel(toScreen(canvasFrame()))
+        let root = CanvasView(frame: NSRect(origin: .zero, size: panel.frame.size))     // window coordinates
+        root.wantsLayer = true
+        let canvas = CanvasView(frame: root.bounds)                                    // design coordinates
         canvas.wantsLayer = true
         view = IslandView(frame: .zero)
         view.content.notchH = notchH
@@ -50,7 +52,9 @@ extension App {
         }
         if let shadow = mainP.shadow { canvas.addSubview(shadow) }
         canvas.addSubview(view)                              // above its shadow
-        panel.contentView = canvas
+        root.addSubview(canvas)
+        panel.contentView = root
+        layoutCanvas()
         jumpSprings()
         link = screen.displayLink(target: self, selector: #selector(animTick(_:)))
         link?.preferredFrameRateRange = Motion.frameRate
@@ -113,10 +117,11 @@ extension App {
     /// The outline follows the island's edges while the island moves.
     func updateOutlineGeometry() {
         guard let outline = pinOutline else { return }
-        let f = screen.frame
+        let f = designScreen
         let height = min(f.height, max(1, canvasFrame().height))          // one size: only the paths move
         let strip = NSRect(x: f.minX, y: f.maxY - height, width: f.width, height: height)
-        outline.update(LockBorderGeometry(strip: strip, island: lockIsland, earLeft: view.earLeft, earRight: view.earRight))
+        outline.update(LockBorderGeometry(strip: strip, island: lockIsland, scale: uiScale, window: toScreen(strip),
+                                          earLeft: view.earLeft, earRight: view.earRight))
     }
 
     /// A tap on the notch of the open island pins it, or lets it go again.

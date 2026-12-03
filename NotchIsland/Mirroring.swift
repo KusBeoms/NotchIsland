@@ -23,7 +23,7 @@ extension App {
         link?.preferredFrameRateRange = Motion.frameRate
         link?.add(to: .main, forMode: .common)
         lastFrame = nil
-        if view.superview is CanvasView { panel.setFrame(canvasFrame(), display: false) }
+        if view.superview is CanvasView { layoutCanvas() }
         jumpSprings()
         applyGeometry()
         link?.isPaused = false

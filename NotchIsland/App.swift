@@ -9,6 +9,8 @@ import IOKit.ps
 struct LockBorderGeometry: Equatable {
     var strip: NSRect
     var island: NSRect
+    var scale: CGFloat = 1             // `strip` and `island` are design coordinates (see UIScale.swift)
+    var window: NSRect? = nil          // where the strip is on screen; nil: the strip itself
     var earLeft: Bool
     var earRight: Bool
 }
@@ -49,8 +51,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var view: IslandView!
     var c: Content { view.content }
     static func pickScreen() -> NSScreen { NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main ?? NSScreen.screens[0] }
-    var screen: NSScreen = App.pickScreen() { didSet { measuredNotch = nil } }       // (set again on every screen change)
+    var screen: NSScreen = App.pickScreen() { didSet { measuredNotch = nil; measuredScale = nil } }       // (set again on every screen change)
     var measuredNotch: CGSize?
+    var measuredScale: CGFloat?
+    var scaleProbe: (NSScreen) -> CGFloat = UIScale.of          // tests replace it (see UIScale.swift)
     let timer = TimerModel()
     var shape: Shape = .collapsed
 
@@ -209,7 +213,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let measured = measuredNotch { return measured }
         var width: CGFloat = 180
         if let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea { width = screen.frame.width - l.width - r.width }
-        let size = CGSize(width: width, height: max(screen.safeAreaInsets.top, 32))
+        let size = CGSize(width: width / uiScale, height: max(screen.safeAreaInsets.top / uiScale, 32))      // design points
         measuredNotch = size
         return size
     }

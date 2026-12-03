@@ -32,7 +32,7 @@ extension App {
     /// The pointer is on the real (hardware) notch.
     var overRealNotch: Bool {
         if let probe = notchPointerProbe { return probe() }
-        return NSRect(x: notchLeft, y: screen.frame.maxY - notchH, width: notchW, height: notchH + 4).contains(pointer())
+        return NSRect(x: notchLeft, y: screen.frame.maxY - notchH, width: notchW, height: notchH + 4).contains(designPointer)
     }
 
     func spring(_ s: SpringSpec) { stiffness = s.stiffness; damping = s.friction }
@@ -146,7 +146,8 @@ extension App {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         c.bandH = p.band.cur
         if view.superview is CanvasView {
-            let local = island.offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY)
+            let origin = toDesign(panel.frame).origin
+            let local = island.offsetBy(dx: -origin.x, dy: -origin.y)
             view.bottomInset = margin
             view.frame = NSRect(x: local.minX, y: local.minY - margin, width: local.width, height: local.height + margin)
             view.layoutSubtreeIfNeeded()

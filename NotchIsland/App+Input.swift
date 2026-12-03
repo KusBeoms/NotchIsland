@@ -27,7 +27,7 @@ extension App {
             if let right = lastPlan?.right, c.rightView?.frame.contains(point) == true { return right }
             return nil
         }
-        if a.count >= 2, m.x > notchRight { return a[1] }
+        if a.count >= 2, toDesign(m).x > notchRight { return a[1] }
         return a[0]
     }
 
@@ -48,7 +48,7 @@ extension App {
                 longPressTimer?.invalidate()
                 let t = Timer(timeInterval: LyricsPanelView.holdDelay, repeats: false) { [weak self] _ in
                     guard let s = self, s.pressedWhileExpanded, s.shape == .expanded, s.body == .media, s.supportsLyrics else { return }
-                    guard s.frame(for: s.shape).insetBy(dx: -40, dy: -40).contains(NSEvent.mouseLocation) else { return }   // dragged away
+                    guard s.frame(for: s.shape).insetBy(dx: -40, dy: -40).contains(s.toDesign(NSEvent.mouseLocation)) else { return }   // dragged away
                     s.lyricsHoldFired = true
                     haptic(.levelChange)
                     s.lyricsTapped()
@@ -68,7 +68,7 @@ extension App {
         let t = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
             guard let s = self, s.pressing else { return }
             let zone = s.frame(for: s.shape)
-            guard zone.insetBy(dx: -40, dy: -40).contains(NSEvent.mouseLocation) else { return }   // dragged away while holding: do nothing
+            guard zone.insetBy(dx: -40, dy: -40).contains(s.toDesign(NSEvent.mouseLocation)) else { return }   // dragged away while holding: do nothing
             s.pressing = false
             s.selected = s.pressKind
             s.pinned = true                          // popped out: stays out until you click elsewhere

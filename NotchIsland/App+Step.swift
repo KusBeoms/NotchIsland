@@ -140,7 +140,7 @@ extension App {
     /// The pointer on the island nudges it (and keeps a HUD or a banner up). Run by the loop, and the moment the pointer
     /// crosses the edge (`pointerMoved`).
     func trackHover(_ now: Date) {
-        let inside = !islandSuppressed && hoverZone.contains(pointer())
+        let inside = !islandSuppressed && hoverZone.contains(designPointer)
         if inside { hoverLeftAt = nil }
         else if hoverEnteredAt != nil {                // leaving counts only after a short grace, so a jittery edge does not restart the wait
             if hoverLeftAt == nil { hoverLeftAt = now }
@@ -169,7 +169,7 @@ extension App {
 
     func pointerMoved() {
         guard !islandSuppressed else { return }
-        let inside = hoverZone.contains(pointer()), onNotch = overRealNotch
+        let inside = hoverZone.contains(designPointer), onNotch = overRealNotch
         guard inside != pointerInside || onNotch != pointerOnNotch else { return }     // only crossing an edge matters
         let entered = inside && !pointerInside, left = !inside && pointerInside
         pointerInside = inside; pointerOnNotch = onNotch

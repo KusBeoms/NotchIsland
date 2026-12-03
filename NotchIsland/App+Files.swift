@@ -178,7 +178,7 @@ extension App {
         wasBtn = down
         let zone = dropping ? frame(for: .expanded).insetBy(dx: -30, dy: -30)
                             : NSRect(x: screen.frame.midX - 110, y: screen.frame.maxY - 70, width: 220, height: 70)
-        let near = dragActive && zone.contains(m)
+        let near = dragActive && zone.contains(toDesign(m))
         if near != dragNear { dragNear = near }
     }
 }

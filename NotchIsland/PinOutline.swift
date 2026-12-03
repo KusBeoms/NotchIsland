@@ -65,7 +65,8 @@ final class PinOutline {
     func update(_ new: LockBorderGeometry) {
         guard new != geometry else { return }
         geometry = new
-        if window.frame != new.strip { window.setFrame(new.strip, display: false) }
+        let place = new.window ?? new.strip
+        if window.frame != place { window.setFrame(place, display: false) }
         let island = new.island.offsetBy(dx: -new.strip.minX, dy: -new.strip.minY)       // in this window's coordinates
         let path = Self.outline(island: island, width: new.strip.width, height: new.strip.height, earL: new.earLeft, earR: new.earRight)
         let bounds = CGRect(origin: .zero, size: new.strip.size)
@@ -73,7 +74,8 @@ final class PinOutline {
         // server redraws no more than that. (Their coordinates stay the window's.)
         let box = path.boundingBoxOfPath.insetBy(dx: -12, dy: -12).intersection(bounds)
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        root.frame = bounds
+        root.anchorPoint = .zero; root.position = .zero; root.bounds = bounds
+        root.setAffineTransform(CGAffineTransform(scaleX: new.scale, y: new.scale))
         for l in [flash, dashes, seal] { l.frame = box; l.bounds.origin = box.origin; l.path = path }
         CATransaction.commit()
     }

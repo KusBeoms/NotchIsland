@@ -102,13 +102,13 @@ extension App {
     /// The island that holds the note: as wide as its longest line (within limits), as tall as the wrapped text.
     func noteSize(_ text: String) -> (w: CGFloat, h: CGFloat) {
         // measuring a long note is slow and the answer is asked for every tick: remember it
-        if let cached = noteSizeCache, cached.text == text, cached.screen == screen.frame.size, cached.notch == notchH { return (cached.w, cached.h) }
+        if let cached = noteSizeCache, cached.text == text, cached.screen == designScreen.size, cached.notch == notchH { return (cached.w, cached.h) }
         let side = 2 * (NoteView.pad + earRadius(notchH + 100))
-        let widest = max(expandedCardWidth, min(NoteView.maxWidth, screen.frame.width - 80))
+        let widest = max(expandedCardWidth, min(NoteView.maxWidth, designScreen.width - 80))
         let w = max(expandedCardWidth, min(widest, NoteView.naturalWidth(text) + side))
         let textH = NoteView.height(text, width: w - side)
-        let h = min(notchH + 2 + textH + 14, screen.frame.height * 0.6)
-        noteSizeCache = (text, screen.frame.size, notchH, w, h)
+        let h = min(notchH + 2 + textH + 14, designScreen.height * 0.6)
+        noteSizeCache = (text, designScreen.size, notchH, w, h)
         return (w, h)
     }
 }

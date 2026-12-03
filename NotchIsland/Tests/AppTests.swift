@@ -11,6 +11,7 @@ func makeTestApp() -> App {
     app.mainP = Piece(panel: app.panel)
     app.makeSlotItems()
     app.simLux = 1000
+    app.scaleProbe = { _ in 1 }                                          // whatever resolution this Mac is set to
     app.inputIdleSeconds = { 1000 }
     app.lockProbe = { false }; app.mirrorInfo = { nil }                  // no real session / display queries              // the real session's input must not decide what a test sees
     app.notchPointerProbe = { false }                                    // nor the real pointer
