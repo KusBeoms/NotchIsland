@@ -71,6 +71,10 @@ extension App {
         if !files.isEmpty { add("주머니 비우기 (\(files.count))", #selector(filesClear)) }
         if !clearedFiles.isEmpty { add("주머니 비우기 취소", #selector(restoreClearedFiles), key: "z") }
         menu.addItem(.separator())
+        let sensorTouch = NSMenuItem(title: "조도 센서 터치", action: #selector(menuToggleSensorTouch), keyEquivalent: "")
+        sensorTouch.target = self
+        sensorTouch.state = Settings.sensorTouchEnabled ? .on : .off
+        menu.addItem(sensorTouch)
         add("사용법", #selector(menuGuide))
         add(AXIsProcessTrusted() ? "접근성 권한 허용됨" : "접근성 권한 설정…", #selector(menuAccessibility))
         add("설정…", #selector(menuSettings), key: ",")
@@ -171,9 +175,11 @@ extension App {
     }
     @objc func menuAccessibility() { requestAccessibility() }
     @objc func menuSettings() { settingsWindow.show() }
+    @objc func menuToggleSensorTouch() { Settings.sensorTouchEnabled.toggle() }
 
-    /// Starts or stops what a setting switched on or off. Called at launch and after every change in the settings window.
+    /// Starts or stops features as their settings change.
     @objc func settingsChanged() {
+        applySensorSetting()
         applyMirroring()                              // "hide while mirroring" takes effect at once
         applyPrivacySetting()
         applyCalendarSetting()

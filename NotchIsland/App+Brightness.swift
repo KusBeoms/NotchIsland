@@ -37,15 +37,21 @@ extension App {
         lightBase = SensorSmoothing.blend(lightBase, lux, dt: sensorDt)
         if now.timeIntervalSince(lastBrightnessRead) > 0.5 { lastBrightnessRead = now; lastBrightness = SystemLevels.brightness() ?? lastBrightness }
     }
-    /// The light sensor is no longer wanted: forget the cover that was in progress (no gesture runs), the averages, and the
-    /// brightness hold.
+    func applySensorSetting() {
+        sensorEnabled = Settings.sensorTouchEnabled && SensorGestureMap(Settings.sensorGestureMap).anyGestureEnabled
+        if !sensorEnabled && sensorWasOn { resetSensorState() }
+    }
+
+    /// Discard the current cover and its pending gestures, and release the brightness hold.
     func resetSensorState() {
+        sensorWasOn = false; sensorActiveAt = 0
         lux = -1; darkLatched = false
         dropSince = nil; recoveredSince = nil
         lightBase = -1; ambient = -1
-        lastSensorSample = 0; lastSensorReading = 0
+        sensorDt = 0; lastSensorSample = 0; lastSensorReading = 0
         sensorRecognizer.cancel()                  // not `sensorTouchEnded()`: that would turn the lifted finger into a tap
-        pressing = false
+        if !islandHeld { pressing = false }
+        if case .sensor? = idleHold { popUntil = .distantPast }
         releaseSensorHold()
         releaseAutoBrightness()
     }

@@ -429,6 +429,59 @@ assert(!sensorOffApp.sensorWasOn && sensorOffApp.lux == -1 && !sensorOffApp.dark
 Settings.sensorGestureMap = [:]
 print("Mirroring checks passed")
 
+// The menu switch cancels a tap waiting for a second cover and persists independently of the gesture map.
+do {
+    let map = [
+        SensorGestureMap.key(.closed, .tap): SensorAction.toggleTimer.rawValue,
+        SensorGestureMap.key(.closed, .doubleTap): SensorAction.cancelTimer.rawValue,
+    ]
+    Settings.sensorGestureMap = map
+    let app = makeTestApp()
+    NotificationCenter.default.addObserver(app, selector: #selector(App.settingsChanged), name: Settings.changed, object: nil)
+    defer { NotificationCenter.default.removeObserver(app, name: Settings.changed, object: nil) }
+    let menu = NSMenu()
+    func sensorMenuItem() -> NSMenuItem {
+        app.menuNeedsUpdate(menu)
+        return menu.items.first { $0.action == #selector(App.menuToggleSensorTouch) }!
+    }
+    func toggleSensor(_ item: NSMenuItem) {
+        let sent = NSApp.sendAction(item.action!, to: item.target, from: item)
+        assert(sent)
+    }
+
+    let enabledItem = sensorMenuItem()
+    assert(enabledItem.state == .on)
+    app.timer.startStopwatch(); app.syncActivities()
+    app.step()
+    app.sensorTouchBegan(); app.sensorTouchEnded()
+    assert(app.sensorWasOn && !app.sensorRecognizer.isIdle && app.timer.running)
+
+    toggleSensor(enabledItem)
+    assert(!app.sensorWasOn && app.lux == -1 && app.sensorRecognizer.isIdle)
+    let disabledItem = sensorMenuItem()
+    assert(disabledItem.state == .off && Settings.sensorGestureMap == map)
+    let relaunched = makeTestApp()
+    relaunched.simLux = 1
+    relaunched.step()
+    assert(!relaunched.sensorWasOn && !relaunched.darkLatched && relaunched.lux == -1)
+    app.simLux = 1
+    app.step()
+    assert(!app.darkLatched && app.timer.running)
+
+    app.simLux = 1000
+    toggleSensor(disabledItem)
+    assert(sensorMenuItem().state == .on && Settings.sensorGestureMap == map)
+    app.step(); app.step()
+    assert(app.sensorWasOn && app.lux == 1000)
+    sensorSpin(0.5, app)
+    assert(app.timer.running)
+    app.sensorTouchBegan(); app.sensorTouchEnded()
+    sensorSpin(0.5, app)
+    assert(app.timer.started && !app.timer.running)                      // the original custom tap works again
+}
+Settings.sensorGestureMap = [:]
+print("Sensor menu toggle checks passed")
+
 // Holding the empty notch keeps it popped out; Command-V then saves the text as a file in the pocket. Its card's "view"
 // shows the text large until a click.
 let noteApp = makeTestApp()

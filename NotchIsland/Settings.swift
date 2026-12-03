@@ -17,6 +17,7 @@ enum Settings {
         static let pomodoroBreak = "pomodoroBreakMin"
         static let pomodoroLongBreak = "pomodoroLongBreakMin"
         static let pomodoroLongEvery = "pomodoroLongEvery"
+        static let sensorTouch = "sensorTouchEnabled"
         static let sensorGestures = "sensorGestureMap"
         static let autoUpdate = "autoUpdateEnabled"
         static let hideMirroring = "hideWhenMirroring"
@@ -24,7 +25,7 @@ enum Settings {
     }
 
     static let boolDefaults: [String: Bool] = [
-        Key.calendar: true, Key.privacy: true, Key.downloads: true, Key.autoUpdate: true, Key.hideMirroring: true,
+        Key.calendar: true, Key.privacy: true, Key.downloads: true, Key.sensorTouch: true, Key.autoUpdate: true, Key.hideMirroring: true,
     ]
     /// default, allowed range
     static let intDefaults: [String: (value: Int, range: ClosedRange<Int>)] = [
@@ -54,6 +55,10 @@ enum Settings {
     static var calendarEnabled: Bool { bool(Key.calendar) }
     static var privacyEnabled: Bool { bool(Key.privacy) }
     static var downloadsEnabled: Bool { bool(Key.downloads) }
+    static var sensorTouchEnabled: Bool {
+        get { bool(Key.sensorTouch) }
+        set { setBool(Key.sensorTouch, newValue) }
+    }
     static var autoUpdateEnabled: Bool { bool(Key.autoUpdate) }
     static var hideWhenMirroring: Bool { bool(Key.hideMirroring) }
     static var muteWhenMirroring: Bool { bool(Key.muteMirroring) }          // off by default: the timer's sound is kept

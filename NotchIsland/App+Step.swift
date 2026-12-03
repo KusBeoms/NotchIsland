@@ -196,11 +196,9 @@ extension App {
         trackHover(now)
 
         if due(&tLockCheck, 5) { applyLockState() }        // the lock notices are only hints: re-ask the session now and then
-        if due(&tSensorConfig, 1) { sensorEnabled = SensorGestureMap(Settings.sensorGestureMap).anyGestureEnabled }
+        if due(&tSensorConfig, 1) { applySensorSetting() }
         if !sensorEnabled || islandSuppressed {
-            // every gesture is off: nothing to read the light for. Whatever was in progress is dropped without acting, and the
-            // averages start from scratch when the sensor is wanted again (an old "base" would read the room as a cover).
-            if sensorWasOn { sensorWasOn = false; resetSensorState() }
+            if sensorWasOn { resetSensorState() }
         } else if !stepBusy || tick % 2 == 0 {     // 30Hz (20Hz in deep idle) in both modes: the ambient light sensor is the touch sensor
             sensorWasOn = true
             let clock = CFAbsoluteTimeGetCurrent()
