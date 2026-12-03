@@ -19,7 +19,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         (Settings.Key.calendar, "캘린더의 다음 일정 표시"),
         (Settings.Key.privacy, "마이크·카메라 사용 중 표시"),
         (Settings.Key.downloads, "다운로드 진행률 표시"),
-        (Settings.Key.zeroVolume, "출력 장치를 바꾸면 볼륨을 0으로"),
         (Settings.Key.hideMirroring, "화면 미러링 중에는 섬 숨기기"),
         (Settings.Key.muteMirroring, "화면 미러링 중에는 알림음 끄기"),
     ]

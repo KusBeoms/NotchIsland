@@ -3,7 +3,6 @@ import Foundation
 // MARK: - Settings (typed UserDefaults)
 
 /// Every user-facing setting lives here, so the settings window, the menu and the features read one source of truth.
-/// Key names of settings that existed before this file (`zeroVolumeOnOutputChange`) are unchanged, so nothing is migrated.
 enum Settings {
     /// Tests swap in a throwaway suite so they never touch the real preferences.
     static var store: UserDefaults = .standard
@@ -14,7 +13,6 @@ enum Settings {
         static let calendar = "calendarEnabled"
         static let privacy = "privacyIndicatorEnabled"
         static let downloads = "downloadsEnabled"
-        static let zeroVolume = "zeroVolumeOnOutputChange"
         static let pomodoroWork = "pomodoroWorkMin"
         static let pomodoroBreak = "pomodoroBreakMin"
         static let pomodoroLongBreak = "pomodoroLongBreakMin"
@@ -26,7 +24,7 @@ enum Settings {
     }
 
     static let boolDefaults: [String: Bool] = [
-        Key.calendar: true, Key.privacy: true, Key.downloads: true, Key.zeroVolume: true, Key.autoUpdate: true, Key.hideMirroring: true,
+        Key.calendar: true, Key.privacy: true, Key.downloads: true, Key.autoUpdate: true, Key.hideMirroring: true,
     ]
     /// default, allowed range
     static let intDefaults: [String: (value: Int, range: ClosedRange<Int>)] = [
@@ -56,7 +54,6 @@ enum Settings {
     static var calendarEnabled: Bool { bool(Key.calendar) }
     static var privacyEnabled: Bool { bool(Key.privacy) }
     static var downloadsEnabled: Bool { bool(Key.downloads) }
-    static var zeroVolumeOnOutputChange: Bool { bool(Key.zeroVolume) }
     static var autoUpdateEnabled: Bool { bool(Key.autoUpdate) }
     static var hideWhenMirroring: Bool { bool(Key.hideMirroring) }
     static var muteWhenMirroring: Bool { bool(Key.muteMirroring) }          // off by default: the timer's sound is kept

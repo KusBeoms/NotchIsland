@@ -142,9 +142,8 @@ extension App {
     }
 
 
-    /// Every real change of the default output (connect, disconnect, manual switch) starts the new output at zero volume
-    /// (intended behavior, including when headphones are unplugged and the built-in speakers become the output),
-    /// and refreshes the Bluetooth report. Opt out in the settings window, or: `defaults write <bundle id> zeroVolumeOnOutputChange -bool NO`.
+    /// Every real change of the default output (connect, disconnect, manual switch) moves the volume listeners to the new
+    /// device and refreshes the Bluetooth report. The volume itself is left as it is.
     func watchOutputDevice() {
         lastOutDev = SystemLevels.outputDevice() ?? 0
         var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
@@ -164,9 +163,7 @@ extension App {
         lastOutDev = dev
         hudUntil = .distantPast
         lastVol = nil; lastMute = nil
-        watchVolume()                                    // listen on the new device first, then change its level
-        let enabled = Settings.zeroVolumeOnOutputChange
-        if enabled, !(demoVolume || demoBrightness) { SystemLevels.setVolume(0) }
+        watchVolume()                                    // listen on the new device
         airPodsChanged()
     }
 
