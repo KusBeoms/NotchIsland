@@ -3,6 +3,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Single source of truth for the version: the VERSION file ("2.0"). The build number is its major component.
+VERSION="$(tr -d '[:space:]' < VERSION)"
+[[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || { echo "VERSION must be a dotted number (e.g. 2.0), got '$VERSION'" >&2; exit 1; }
+BUILD_NUMBER="${VERSION%%.*}"
+
 APP=build/NotchIsland.app
 ARCHIVE=build/NotchIsland-arm64.zip
 ARCHIVE_TMP=build/NotchIsland-arm64.tmp.zip
@@ -39,8 +44,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleDevelopmentRegion</key><string>ko</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
     <key>NSHumanReadableDescription</key><string>MacBook 노치에서 미디어와 타이머, 시스템 상태를 확인합니다.</string>
-    <key>CFBundleShortVersionString</key><string>2.0</string>
-    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+    <key>CFBundleVersion</key><string>@BUILD@</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
@@ -51,17 +56,23 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+sed -i '' -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$BUILD_NUMBER/" "$APP/Contents/Info.plist"
+plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 # Sign with the stable local identity when it exists (see make-signing-cert.sh): the Accessibility permission
 # is tied to the signature, and an ad-hoc signature changes with every build.
+# Hardened runtime with only the entitlements the app really uses (NotchIsland.entitlements), plus a secure
+# timestamp. The timestamp needs network access, so an offline build retries without it.
+SIGN_OPTS=(--force --options runtime --entitlements NotchIsland.entitlements)
 KC="$HOME/Library/Keychains/notchisland-signing.keychain-db"
 IDENTITY="NotchIsland Local Signing"
 if [ -e "$KC" ] && security find-identity -p codesigning "$KC" 2>/dev/null | grep -q "$IDENTITY"; then
     security unlock-keychain -p "" "$KC"
-    codesign --force --sign "$IDENTITY" --keychain "$KC" "$APP"
+    codesign "${SIGN_OPTS[@]}" --timestamp --sign "$IDENTITY" --keychain "$KC" "$APP" ||
+        codesign "${SIGN_OPTS[@]}" --timestamp=none --sign "$IDENTITY" --keychain "$KC" "$APP"
     echo "signed with '$IDENTITY' (stable identity: the Accessibility permission survives rebuilds)"
 else
-    codesign --force --sign - "$APP"
+    codesign "${SIGN_OPTS[@]}" --sign - "$APP"
     echo "signed ad-hoc; run ./make-signing-cert.sh once so the Accessibility permission survives rebuilds"
 fi
 codesign --verify --strict "$APP"

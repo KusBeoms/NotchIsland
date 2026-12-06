@@ -109,10 +109,36 @@ struct UpdaterTests {
         assert(UpdateRules.parseRelease(json(link: "https://evil.example/NotchIsland-arm64.zip")) == nil)
         assert(UpdateRules.parseRelease(Data("not json".utf8)) == nil && UpdateRules.parseRelease(Data("{}".utf8)) == nil)
 
+        // MARK: redirect host allow-list
+        assert(UpdateRules.isAllowedRedirect(url("https://objects.githubusercontent.com/a/b")))
+        assert(UpdateRules.isAllowedRedirect(url("https://release-assets.githubusercontent.com/a")))
+        assert(UpdateRules.isAllowedRedirect(url("https://GitHub.com/\(UpdateRules.repo)/x")))
+        assert(!UpdateRules.isAllowedRedirect(url("http://objects.githubusercontent.com/a")))              // no downgrade
+        assert(!UpdateRules.isAllowedRedirect(url("https://evil.example/a")))
+        assert(!UpdateRules.isAllowedRedirect(url("https://objects.githubusercontent.com.evil.example/a")))
+        assert(!UpdateRules.isAllowedRedirect(url("https://evilgithubusercontent.com/a")))
+        assert(!UpdateRules.isAllowedRedirect(nil))
+
         // MARK: installer, on real bundles
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ni-updater-test-\(getpid())")
         try! fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
+
+        // unpacked tree: symbolic links and total size
+        do {
+            let tree = fresh("tree-ok", root)
+            try! Data(count: 1000).write(to: tree.appendingPathComponent("a.bin"))
+            try! fm.createDirectory(at: tree.appendingPathComponent("sub"), withIntermediateDirectories: true)
+            try! Data(count: 1000).write(to: tree.appendingPathComponent("sub/b.bin"))
+            assert(failure { try UpdateInstaller.validateExtracted(tree) } == nil)
+            assert(failure { try UpdateInstaller.validateExtracted(tree, maxBytes: 1999) } == "압축을 푼 크기가 너무 큽니다")
+            assert(failure { try UpdateInstaller.validateExtracted(tree, maxBytes: 2000) } == nil)
+            try! fm.createSymbolicLink(at: tree.appendingPathComponent("sub/link"), withDestinationURL: URL(fileURLWithPath: "/etc/hosts"))
+            assert(failure { try UpdateInstaller.validateExtracted(tree) } == "릴리스에 심볼릭 링크가 들어 있습니다")
+            let dangling = fresh("tree-dangling", root)
+            try! fm.createSymbolicLink(at: dangling.appendingPathComponent("x"), withDestinationURL: URL(fileURLWithPath: "/nonexistent"))
+            assert(failure { try UpdateInstaller.validateExtracted(dangling) } == "릴리스에 심볼릭 링크가 들어 있습니다")
+        }
 
         // an ad-hoc signed app has no identity to compare, so it must not install anything by itself
         let adhocDir = fresh("adhoc", root)
@@ -132,6 +158,16 @@ struct UpdaterTests {
         }
         assert(staged(newZip, release("1.1"), current: adhoc, "1.0", "adhoc") == "서명을 확인할 수 없습니다")
         assert(!fm.fileExists(atPath: root.appendingPathComponent("staging-adhoc").path))                 // a failed stage cleans up after itself
+
+        // a release that contains a symbolic link is refused before any signature check
+        do {
+            let dir = fresh("linked", root)
+            let app = makeApp(in: dir, id: "com.test.NotchIsland", version: "1.1", signed: false)
+            try! fm.createSymbolicLink(at: app.appendingPathComponent("Contents/Resources-link"), withDestinationURL: URL(fileURLWithPath: "/etc"))
+            let linkedZip = root.appendingPathComponent("linked.zip")
+            zip(app, to: linkedZip)
+            assert(staged(linkedZip, release("1.1"), current: adhoc, "1.0", "linked") == "릴리스에 심볼릭 링크가 들어 있습니다")
+        }
 
         // GitHub's digest must match
         assert(staged(newZip, release("1.1", sha256: hex), current: adhoc, "1.0", "sha") == "내려받은 파일이 손상되었습니다")

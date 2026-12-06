@@ -32,6 +32,19 @@ enum UpdateRules {
     static let launchdLabel = "com.kusbeoms.notchisland"            // install.sh's login item
     static let checkInterval: TimeInterval = 6 * 3600
     static let maxDownloadBytes: Int64 = 200_000_000
+    static let maxExtractedBytes: Int64 = 600_000_000               // the unpacked bundle, all files together (zip-bomb guard)
+
+    /// Hosts a request may be redirected to: GitHub itself and the CDN hosts its release downloads are served from.
+    static let allowedRedirectHosts: Set<String> = [
+        "github.com", "api.github.com", "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com", "github-releases.githubusercontent.com",
+    ]
+
+    /// A redirect is followed only over HTTPS to one of `allowedRedirectHosts`.
+    static func isAllowedRedirect(_ url: URL?) -> Bool {
+        guard let url, url.scheme == "https", let host = url.host?.lowercased() else { return false }
+        return allowedRedirectHosts.contains(host)
+    }
 
     static var latestReleaseURL: URL { URL(string: "https://api.github.com/repos/\(repo)/releases/latest")! }
     static var releasesPageURL: URL { URL(string: "https://github.com/\(repo)/releases/latest")! }
@@ -144,6 +157,23 @@ enum UpdateInstaller {
         }
     }
 
+    /// Throws when the unpacked tree holds a symbolic link (it could point outside the bundle) or is larger than `maxBytes` in total.
+    static func validateExtracted(_ dir: URL, maxBytes: Int64 = UpdateRules.maxExtractedBytes) throws {
+        let keys: [URLResourceKey] = [.isSymbolicLinkKey, .fileSizeKey]
+        var failed = false
+        guard let walker = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in failed = true; return false }) else {
+            throw UpdateError("압축을 풀 수 없습니다")
+        }
+        var total: Int64 = 0
+        for case let item as URL in walker {
+            guard let values = try? item.resourceValues(forKeys: Set(keys)) else { throw UpdateError("압축을 풀 수 없습니다") }
+            if values.isSymbolicLink == true { throw UpdateError("릴리스에 심볼릭 링크가 들어 있습니다") }
+            total += Int64(values.fileSize ?? 0)
+            if total > maxBytes { throw UpdateError("압축을 푼 크기가 너무 큽니다") }
+        }
+        if failed { throw UpdateError("압축을 풀 수 없습니다") }
+    }
+
     /// Moves the downloaded zip into a fresh `root`, checks and unpacks it, and returns the verified new bundle.
     /// `root` is wiped first and again on failure; nothing in it is ever executed.
     static func stage(downloaded: URL, release: UpdateRelease, currentApp: URL, currentVersion: String, root: URL) throws -> URL {
@@ -166,6 +196,7 @@ enum UpdateInstaller {
             try ditto.run(); ditto.waitUntilExit()
             guard ditto.terminationStatus == 0 else { throw UpdateError("압축을 풀 수 없습니다") }
             guard try fm.contentsOfDirectory(atPath: extracted.path) == [UpdateRules.appName] else { throw UpdateError("릴리스 구성이 올바르지 않습니다") }
+            try validateExtracted(extracted)
 
             let app = extracted.appendingPathComponent(UpdateRules.appName)
             try verify(newApp: app, currentApp: currentApp, expectedVersion: release.version, currentVersion: currentVersion)
@@ -195,6 +226,14 @@ enum UpdateInstaller {
         }
         process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
         try? process.run()
+    }
+}
+
+/// Refuses redirects that leave GitHub's own hosts (or downgrade to HTTP): a cancelled redirect ends the task with an error.
+final class UpdateRedirectGuard: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(UpdateRules.isAllowedRedirect(request.url) ? request : nil)
     }
 }
 
@@ -238,10 +277,10 @@ final class Updater {
 
     init(appURL: URL = Bundle.main.bundleURL,
          currentVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0",
-         session: URLSession = .shared) {
+         session: URLSession? = nil) {
         self.appURL = appURL
         self.currentVersion = currentVersion
-        self.session = session
+        self.session = session ?? URLSession(configuration: .default, delegate: UpdateRedirectGuard(), delegateQueue: nil)
     }
 
     var statusText: String {

@@ -109,7 +109,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let row = NSStackView(views: [status, check])
         row.orientation = .horizontal; row.spacing = 8
         stack.addArrangedSubview(row)
-        stack.addArrangedSubview(note("내려받은 새 버전은 앱이 저절로 다시 시작되며 적용됩니다. 타이머·스톱워치를 쓰는 중이면 끝난 뒤로 미룹니다."))
+        stack.addArrangedSubview(note("켜 두면 새 버전을 내려받아, 앱이 쉬는 동안 저절로 다시 시작하며 적용합니다(타이머·스톱워치를 쓰는 중이면 끝난 뒤로 미룹니다).\n꺼 두면 '지금 확인'으로 내려받은 뒤 메뉴에서 직접 다시 시작해야 합니다."))
 
         stack.frame.size = stack.fittingSize
         return stack

@@ -5,6 +5,13 @@ cd "$(dirname "$0")/.."
 TEST_DIR="$(mktemp -d)"
 trap 'rm -rf "$TEST_DIR"' EXIT
 
+# The checks are plain assert()s: -O (or -Ounchecked) would silently compile them away. Every test binary below is built
+# without optimisation; this canary proves a failing assert really aborts with those same flags, so a green run means something.
+echo 'import Foundation
+assert(Int(CommandLine.arguments.count) < 0, "canary")' > "$TEST_DIR/canary.swift"
+swiftc "$TEST_DIR/canary.swift" -o "$TEST_DIR/canary" 2>/dev/null
+if ( "$TEST_DIR/canary" ) >/dev/null 2>&1; then echo "assert() is disabled in test builds; refusing to run" >&2; exit 1; fi
+
 swiftc Battery.swift Tests/BatteryTests.swift -o "$TEST_DIR/battery-tests"
 "$TEST_DIR/battery-tests"
 swiftc AirPods.swift Tests/AirPodsTests.swift -o "$TEST_DIR/airpods-tests"

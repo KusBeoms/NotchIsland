@@ -161,7 +161,7 @@ final class ProgressBar: FocusableControl {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        track.backgroundColor = NSColor(white: 1, alpha: 0.2).cgColor
+        track.backgroundColor = NSColor(white: 1, alpha: 0.4).cgColor
         track.cornerRadius = ProgressBar.lineH / 2
         fill.backgroundColor = NSColor(white: 1, alpha: 0.9).cgColor
         fill.cornerRadius = ProgressBar.lineH / 2
@@ -272,7 +272,7 @@ final class ThinBar: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 1, alpha: 0.18).cgColor
+        layer?.backgroundColor = NSColor(white: 1, alpha: 0.4).cgColor
         layer?.masksToBounds = true
         fill.backgroundColor = color.cgColor
         layer?.addSublayer(fill)
@@ -333,7 +333,7 @@ final class LevelBar: FocusableControl {
             let f = CALayer(); f.backgroundColor = NSColor(white: 1, alpha: 0.95).cgColor
             t.addSublayer(f); seg.addSublayer(t); track.append(t); fill.append(f)
         }
-        sTrack.backgroundColor = NSColor(white: 1, alpha: 0.25).cgColor; sTrack.cornerRadius = LevelBar.lineH / 2
+        sTrack.backgroundColor = NSColor(white: 1, alpha: 0.4).cgColor; sTrack.cornerRadius = LevelBar.lineH / 2
         sFill.backgroundColor = NSColor(white: 1, alpha: 0.95).cgColor;  sFill.cornerRadius = LevelBar.lineH / 2
         knob.backgroundColor = NSColor.white.cgColor; knob.cornerRadius = LevelBar.knobH / 2
         knob.shadowColor = NSColor.black.cgColor; knob.shadowOpacity = 0.35; knob.shadowRadius = 2; knob.shadowOffset = .zero

@@ -11,6 +11,8 @@ final class CalendarMonitor {
     private let store = EKEventStore()
     private var observer: NSObjectProtocol?
     private var started = false
+    private var generation = 0                                   // main thread only
+    private let queryQueue = DispatchQueue(label: "NotchIsland.calendar-query", qos: .utility)
 
     /// Explains a refused permission in the settings window; nil when there is nothing to say.
     static var statusCaption: String? {
@@ -45,6 +47,7 @@ final class CalendarMonitor {
     func stop() {
         guard started else { return }
         started = false
+        generation += 1
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
         events = []
@@ -54,10 +57,18 @@ final class CalendarMonitor {
         guard started, EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return }
         let now = Date()
         let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-3600), end: now.addingTimeInterval(24 * 3600), calendars: nil)
-        let fresh = store.events(matching: predicate).compactMap { Self.convert($0) }
-        guard fresh != events else { return }
-        events = fresh
-        onChange?(fresh)
+        generation += 1
+        let token = generation
+        // The synchronous EventKit query (it can take a while on big calendars) runs off the main thread; only plain
+        // CalendarEvent values come back, and they are applied on main unless a newer refresh or stop() overtook this one.
+        queryQueue.async { [store] in
+            let fresh = store.events(matching: predicate).compactMap { Self.convert($0) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.started, self.generation == token, fresh != self.events else { return }
+                self.events = fresh
+                self.onChange?(fresh)
+            }
+        }
     }
 
     /// Cancelled events and ones you declined are not worth a place on the island.
