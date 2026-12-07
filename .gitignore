@@ -1,4 +1,4 @@
-# Build output (rebuild from source; see the compile commands in NotchIsland/main.swift's header)
+# Build output (rebuild from source; see docs/spec.md)
 /als
 /NotchIsland/NotchIsland
 *.o
@@ -19,3 +19,8 @@
 
 # Release binaries (distribute via GitHub Releases)
 /NotchIsland/build/*.zip
+
+# Local-only
+third_party/
+CLAUDE.md
+RELEASE.md
