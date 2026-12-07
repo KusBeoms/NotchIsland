@@ -91,21 +91,58 @@ enum LRCLibParser {
         return Set(parts.split(separator: "\u{1}").map { normalized(String($0)) }.filter { !$0.isEmpty })
     }
 
-    /// The search entry that is this recording: same title (credits aside), an artist in common, length within 3 s
-    /// (when the length is known); timed lyrics before untimed ones, then the closest length.
-    static func best(_ results: [[String: Any]], for track: LyricsTrack) -> [String: Any]? {
-        let title = normalized(coreTitle(track.title)), artist = artists(track.artist)
-        func distance(_ record: [String: Any]) -> Double? {
-            guard let name = record["trackName"] as? String, normalized(coreTitle(name)) == title,
-                  let by = record["artistName"] as? String, !artists(by).isDisjoint(with: artist) else { return nil }
-            guard track.duration > 0 else { return 0 }
-            guard let length = (record["duration"] as? NSNumber)?.doubleValue else { return nil }
-            let gap = abs(length - Double(track.duration))
-            return gap <= 3 ? gap : nil
+    /// Letters and digits only: "Day Day" and "DAYDAY!", "Zion.T" and "ZION T" are the same key.
+    static func key(_ text: String) -> String { String(normalized(text).filter { $0.isLetter || $0.isNumber }) }
+
+    /// Words in brackets that make another recording, not another name for the same one.
+    private static let versionWords: Set<String> = ["remix", "live", "inst", "instrumental", "ver", "version", "acoustic", "sped",
+                                                    "slowed", "edit", "mix", "demo", "cover", "karaoke", "mr", "remaster", "remastered"]
+
+    /// Every name a title goes by: the whole of it, and, when the brackets only give it in another language
+    /// ("밤편지 (Through the Night)"), each part on its own. A version in brackets ("Song (Remix)") stays part of the name.
+    static func titleKeys(_ title: String) -> Set<String> {
+        let core = coreTitle(title)
+        var keys: Set<String> = [key(core)]
+        let parts = core.components(separatedBy: CharacterSet(charactersIn: "()[]"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let isVersion = parts.dropFirst().contains { part in
+            !Set(normalized(part).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)).isDisjoint(with: versionWords)
         }
-        func timed(_ record: [String: Any]) -> Bool { !((record["syncedLyrics"] as? String) ?? "").isEmpty }
-        return results.compactMap { record in distance(record).map { (record, $0) } }
-            .min { a, b in timed(a.0) != timed(b.0) ? timed(a.0) : a.1 < b.1 }?.0
+        if parts.count > 1, !isVersion { parts.forEach { keys.insert(key($0)) } }
+        return keys.filter { !$0.isEmpty }
+    }
+
+    /// Every name of every artist: "아이유 (IU)" is both 아이유 and IU.
+    static func artistKeys(_ text: String) -> Set<String> {
+        Set(artists(text).flatMap { name in
+            [name] + name.components(separatedBy: CharacterSet(charactersIn: "()[]"))
+        }.map(key).filter { !$0.isEmpty })
+    }
+
+    /// The search entry that is this recording. The title has to agree (credits, spacing and punctuation aside). With an
+    /// artist in common the length may differ by up to 3 s; without one (아이유 on Spotify, IU on LRCLIB) only by 1.5 s.
+    /// Preferred: a shared artist, then timed lyrics, then the closest length.
+    static func best(_ results: [[String: Any]], for track: LyricsTrack) -> [String: Any]? {
+        let titles = titleKeys(track.title), names = artistKeys(track.artist)
+        typealias Candidate = (record: [String: Any], sameArtist: Bool, timed: Bool, gap: Double)
+        let candidates = results.compactMap { record -> Candidate? in
+            guard let name = record["trackName"] as? String, !titleKeys(name).isDisjoint(with: titles) else { return nil }
+            let sameArtist = !artistKeys(record["artistName"] as? String ?? "").isDisjoint(with: names)
+            var gap = 0.0
+            if track.duration > 0 {
+                guard let length = (record["duration"] as? NSNumber)?.doubleValue else { return nil }
+                gap = abs(length - Double(track.duration))
+                guard gap <= (sameArtist ? 3 : 1.5) else { return nil }
+            } else if !sameArtist {
+                return nil                                    // only the title to go on: the artist has to agree
+            }
+            return (record, sameArtist, !((record["syncedLyrics"] as? String) ?? "").isEmpty, gap)
+        }
+        return candidates.min { a, b in
+            if a.sameArtist != b.sameArtist { return a.sameArtist }
+            if a.timed != b.timed { return a.timed }
+            return a.gap < b.gap
+        }?.record
     }
 }
 
@@ -136,11 +173,12 @@ final class LRCLibLyricsProvider: LyricsProviding {
         }
         if isCancelled() { return .failed }                   // the song changed: this answer is thrown away anyway
         // Albums and credits are often named differently on Spotify: search by the bare title and the first artist, then
-        // by a free-text query (it also finds titles in another script or spelling), and pick the matching length.
+        // by a free-text query, then by the title alone, and pick the matching length.
         let title = LRCLibParser.coreTitle(track.title)
         let first = track.artist.components(separatedBy: CharacterSet(charactersIn: ",&")).first?.trimmingCharacters(in: .whitespaces) ?? ""
         let artist = first.isEmpty ? track.artist : first
-        for query in [[("track_name", title), ("artist_name", artist)], [("q", title + " " + artist)]] {
+        // The last try leaves the artist out: LRCLIB may name them in another script (아이유 / IU).
+        for query in [[("track_name", title), ("artist_name", artist)], [("q", title + " " + artist)], [("track_name", title)]] {
             if isCancelled() { return .failed }
             let answer = fetch(Self.request("search", query))
             guard answer.status == 200, let data = answer.data,

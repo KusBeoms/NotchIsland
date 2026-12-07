@@ -91,7 +91,7 @@ extension App {
             guard let self, self.lyricsVisible else { return true }
             let playing = self.media?.playing ?? false
             let lead = max(0, link.targetTimestamp - CACurrentMediaTime())       // draw for the moment the frame is shown
-            let time = self.media?.lyricsPosition(at: Date().addingTimeInterval(lead), seekFraction: self.seekFraction) ?? 0
+            let time = max(0, (self.media?.lyricsPosition(at: Date().addingTimeInterval(lead), seekFraction: self.seekFraction) ?? 0) - self.lyricsDelay)
             guard self.c.lyricsPane.needsAdvance(at: time, playing: playing) else { return true }
             self.c.lyricsPane.advance(to: time, frameTime: hardwareSeconds() + lead, playing: playing)
             return false

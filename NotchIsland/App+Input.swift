@@ -211,6 +211,39 @@ extension App {
         }
         c.lyricsPane.onRequest = { [weak self] in self?.fetchLyricsTapped() }
         c.lyricsPane.onSeek = { [weak self] start in self?.seekToLyric(start) }
+        c.lyricsPane.contextMenu = { [weak self] in self?.lyricsTimingMenu() }
+    }
+
+    /// Right-click on lyrics that follow the song: move them half a second at a time when they run ahead of or behind
+    /// it. The choice is kept for that song (see LyricsOffset.swift).
+    func lyricsTimingMenu() -> NSMenu? {
+        guard lyricsTrack != nil, case .document(let document) = lyrics.state, document.followsPlayback else { return nil }
+        let menu = NSMenu()
+        let header = NSMenuItem(title: "가사 싱크: " + LyricsOffsets.label(lyricsDelay), action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        menu.addItem(.separator())
+        let choices: [(title: String, change: TimeInterval?)] = [("가사를 0.5초 늦게 (가사가 빠를 때)", LyricsOffsets.step),
+                                                                 ("가사를 0.5초 빠르게 (가사가 느릴 때)", -LyricsOffsets.step),
+                                                                 ("원래대로", nil)]
+        for (title, change) in choices {
+            let item = NSMenuItem(title: title, action: #selector(lyricsTimingPicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = change.map { NSNumber(value: $0) }
+            item.isEnabled = change != nil || lyricsDelay != 0
+            menu.addItem(item)
+        }
+        menu.autoenablesItems = false
+        return menu
+    }
+
+    @objc func lyricsTimingPicked(_ sender: NSMenuItem) {
+        guard let track = lyricsTrack else { return }
+        let offsets = LyricsOffsets(defaults: Settings.store)
+        offsets.set((sender.representedObject as? NSNumber).map { lyricsDelay + $0.doubleValue } ?? 0, for: track)
+        lyricsDelay = offsets.delay(for: track)
+        c.lyricsPane.seeked(to: lyricsPlaybackTime, playing: media?.playing ?? false)
+        refreshUI()
     }
 
     /// "가사 불러오기": have Music show its lyrics, then wait for them to reach its cache.

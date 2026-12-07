@@ -62,7 +62,23 @@ struct LRCLibTests {
             ["trackName": "CAFÉ SONG", "artistName": "The Band", "duration": 202.5, "syncedLyrics": "[00:01.00]timed"],
         ]
         assert(LRCLibParser.best(results, for: song)?["syncedLyrics"] as? String == "[00:01.00]timed")
-        assert(LRCLibParser.best([results[0], results[2]], for: song) == nil)
+        // Another artist name with the very same length still counts (아이유 / IU); with a length 2 s off it does not.
+        assert(LRCLibParser.best([results[0], results[2]], for: song)?["artistName"] as? String == "Other")
+        var farOther = results[2]; farOther["duration"] = 202
+        assert(LRCLibParser.best([results[0], farOther], for: song) == nil)
+        var untimedSong = song; untimedSong.duration = 0           // length unknown: the artist has to agree
+        assert(LRCLibParser.best([results[2]], for: untimedSong) == nil && LRCLibParser.best([results[3]], for: untimedSong) != nil)
+
+        // Names: spacing and punctuation aside, either language of a bracketed title, never another version.
+        assert(LRCLibParser.titleKeys("Day Day") == LRCLibParser.titleKeys("DAYDAY!"))
+        assert(LRCLibParser.titleKeys("밤편지 (Through the Night)") == ["밤편지throughthenight", "밤편지", "throughthenight"])
+        assert(LRCLibParser.titleKeys("Song (Remix)") == ["songremix"] && LRCLibParser.titleKeys("Song [Live Ver.]") == ["songlivever"])
+        assert(LRCLibParser.artistKeys("아이유 (IU)") == ["아이유iu", "아이유", "iu"] && LRCLibParser.artistKeys("Zion.T") == ["ziont"])
+        let iu = LyricsTrack(title: "밤편지", artist: "아이유", album: "팔레트", duration: 253, catalogID: "", player: LyricsTrack.spotify)
+        let iuResults: [[String: Any]] = [["trackName": "밤편지 (Through the Night)", "artistName": "IU", "duration": 253.4, "syncedLyrics": "[00:01.00]iu"]]
+        assert(LRCLibParser.best(iuResults, for: iu) != nil)
+        let remix = LyricsTrack(title: "Song (Remix)", artist: "The Band", album: "", duration: 200, catalogID: "", player: LyricsTrack.spotify)
+        assert(LRCLibParser.best([["trackName": "Song", "artistName": "The Band", "duration": 200, "syncedLyrics": "[00:01.00]x"]], for: remix) == nil)
 
         // Credits are named differently on Spotify and LRCLIB: the bare title and any shared artist are enough.
         assert(LRCLibParser.coreTitle("CREDIT (Feat. 염따, 기리보이, Zion.T)") == "CREDIT")
@@ -105,8 +121,9 @@ struct LRCLibTests {
         nothing.answers["get"] = (nil, 404)
         nothing.answers["search"] = (json([] as [Any]), 200)
         let empty = LRCLibLyricsProvider(fetch: nothing.fetch)
-        assert(empty.lookup(song) == .noLyrics && empty.lookup(song) == .noLyrics && nothing.asked.count == 3)
-        assert(query(nothing.asked[2]) == ["q": "Café Song The Band"])     // the free-text search is the last try
+        assert(empty.lookup(song) == .noLyrics && empty.lookup(song) == .noLyrics && nothing.asked.count == 4)
+        assert(query(nothing.asked[2]) == ["q": "Café Song The Band"])
+        assert(query(nothing.asked[3]) == ["track_name": "Café Song"])      // the last try leaves the artist out
 
         // Offline or busy: failed, and asked again next time (the controller backs off between tries).
         let offline = FakeLRCLib()
@@ -135,6 +152,17 @@ struct LRCLibTests {
         assert(router.lookup(musicSong) == .notFetched && router.lookup(musicSong, isCancelled: { false }) == .notFetched)
         assert(router.stamp() == Date(timeIntervalSince1970: 42))
         assert(LyricsTrack.lyricsPlayers == ["com.apple.Music", "com.spotify.client"])
+
+        // Timing fixes: half-second steps within ±10 s, kept per song and player, forgotten again at zero.
+        let defaults = UserDefaults(suiteName: "ni-lyrics-offset-tests-\(UUID().uuidString)")!
+        let offsets = LyricsOffsets(defaults: defaults)
+        assert(offsets.delay(for: song) == 0 && offsets.delay(for: nil) == 0)
+        offsets.set(0.5, for: song); offsets.set(offsets.delay(for: song) + 0.5, for: song)
+        assert(offsets.delay(for: song) == 1 && offsets.delay(for: musicSong) == 0)      // the same song in Music keeps its own
+        offsets.set(0.74, for: song); assert(offsets.delay(for: song) == 0.5)
+        offsets.set(-99, for: song); assert(offsets.delay(for: song) == -10)
+        offsets.set(.nan, for: song); assert(offsets.delay(for: song) == 0 && (defaults.dictionary(forKey: LyricsOffsets.key) ?? [:]).isEmpty)
+        assert(LyricsOffsets.label(0) == "원래대로" && LyricsOffsets.label(1.5) == "1.5초 늦게" && LyricsOffsets.label(-0.5) == "0.5초 빠르게")
 
         print("LRCLIB lyrics checks passed")
     }

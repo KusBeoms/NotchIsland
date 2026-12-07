@@ -434,6 +434,8 @@ final class LyricsPanelView: Flip {
     var onReload: (() -> Void)?
     /// A timed line was tapped: play from where it begins.
     var onSeek: ((TimeInterval) -> Void)?
+    /// The right-click menu (the lyrics' timing): built by the app, which knows the song.
+    var contextMenu: (() -> NSMenu?)?
     private let divider = CALayer()
     private let edgeFade = CAGradientLayer()
     private var state: LyricsState?
@@ -771,6 +773,7 @@ final class LyricsPanelView: Flip {
         return self
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() }
     /// The start of the timed line whose words are at `point`: none for the gaps, the dots, the credits, an untimed list,
     /// or the faintest half of either fade.
     private func lineStart(at point: NSPoint) -> TimeInterval? {
