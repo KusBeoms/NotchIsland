@@ -57,7 +57,7 @@ extension App {
     /// track: rounding could land a hair before it, on the line above.)
     func seekToLyric(_ start: TimeInterval) {
         guard supportsLyrics, let m = media, m.duration > 0 else { return }
-        seek(to: min(m.duration, max(0, start)))
+        seek(to: min(m.duration, max(0, start + lyricsDelay)))      // the line as shown, with the song's timing fix
         c.lyricsPane.seeked(to: lyricsPlaybackTime, playing: m.playing)
     }
 }

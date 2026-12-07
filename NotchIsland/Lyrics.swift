@@ -80,6 +80,12 @@ struct LyricsTrack: Hashable {
     var album: String
     var duration: Int
     var catalogID: String
+    /// The app playing it: decides where its lyrics come from (see PlayerLyricsProvider).
+    var player: String = ""
+    static let music = "com.apple.Music"
+    static let spotify = "com.spotify.client"
+    /// Players whose songs can have lyrics: Music from its own cache, Spotify from LRCLIB.
+    static let lyricsPlayers: Set<String> = [music, spotify]
 }
 
 struct LyricsWord: Equatable {
@@ -316,7 +322,7 @@ enum LyricsState: Equatable {
     case idle
     case loading                 // looking for them, or Music is still bringing them in
     case notFetched              // nothing in Music's cache for this song: Music has to be asked for them
-    case noLyrics                // Apple Music's catalog says the song has none
+    case noLyrics                // the source (Apple Music's catalog, or LRCLIB for Spotify) says the song has none
     case cacheGone               // Music's cache was deleted under it: nothing can be read until Music is restarted
     case failed                  // the cache, or the lyrics in it, cannot be read
     case document(LyricsDocument)

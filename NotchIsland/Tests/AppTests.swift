@@ -353,6 +353,9 @@ assert(lyricsApp.mainP.w.cur == closedFrame.width && !lyricsApp.c.lyricsVisible)
 lyricsApp.media = track(bundle: "test.otherplayer")
 lyricsApp.refreshUI()
 assert(!lyricsApp.c.lyricsB.isEnabled && lyricsApp.lyricsTrack == nil)
+lyricsApp.media = track(bundle: "com.spotify.client")      // Spotify: lyrics from LRCLIB
+lyricsApp.refreshUI()
+assert(lyricsApp.c.lyricsB.isEnabled && lyricsApp.lyricsTrack?.player == "com.spotify.client")
 lyricsApp.media = nil
 lyricsApp.refreshUI()
 print("Lyrics expansion, controls, hit testing, transient banners and player switching checks passed")
@@ -401,6 +404,9 @@ fetchApp.musicLyricsRequest = { fetchAnswers.append($0) }
 fetchApp.media = track(bundle: "test.otherplayer")
 fetchApp.fetchLyricsTapped()
 assert(fetchAnswers.isEmpty)          // only Apple Music can be asked
+fetchApp.media = track(bundle: "com.spotify.client")
+fetchApp.fetchLyricsTapped()
+assert(fetchAnswers.isEmpty)          // Spotify's lyrics come from LRCLIB: there is no Music cache to fill
 fetchApp.media = track("Fetch me", bundle: "com.apple.Music")
 fetchApp.fetchLyricsTapped()
 assert(fetchAnswers.count == 1 && fetchApp.lyrics.state == .loading)
