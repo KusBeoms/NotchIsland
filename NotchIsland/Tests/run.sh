@@ -26,6 +26,8 @@ echo "canary: assert() is active in test builds"
 
 "${SWIFTC[@]}" Lyrics.swift Tests/LyricsTests.swift -o "$TEST_DIR/lyrics-tests"
 "$TEST_DIR/lyrics-tests"
+"${SWIFTC[@]}" Lyrics.swift LRCLibLyrics.swift Tests/LRCLibTests.swift -o "$TEST_DIR/lrclib-tests"
+"$TEST_DIR/lrclib-tests"
 
 "${SWIFTC[@]}" TimerModel.swift Tests/TimerTests.swift -o "$TEST_DIR/timer-tests"
 "$TEST_DIR/timer-tests"

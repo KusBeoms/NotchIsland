@@ -215,7 +215,7 @@ extension App {
 
     /// "가사 불러오기": have Music show its lyrics, then wait for them to reach its cache.
     func fetchLyricsTapped() {
-        guard let asked = lyricsTrack else { return }
+        guard let asked = lyricsTrack, asked.player == LyricsTrack.music else { return }    // only Music keeps a cache to fill
         lyrics.expect(); lyrics.refreshIfNeeded(); refreshUI()
         musicLyricsRequest { [weak self] outcome in
             guard let self, outcome != .requested, self.lyricsTrack == asked else { return }

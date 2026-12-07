@@ -100,7 +100,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !supportsLyrics { lyricsRequested = false }
         }
     }
-    var lyrics = LyricsController()
+    var lyrics = LyricsController(provider: PlayerLyricsProvider())
     var musicLyricsRequest: (@escaping (MusicLyricsRequest.Outcome) -> Void) -> Void = MusicLyricsRequest.perform   // tests replace it
     var lyricsRequested = false {
         didSet {
@@ -108,11 +108,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !oldValue && lyricsRequested { c.lyricsPane.resetBrowsing() }      // opened again: not where it was left scrolled
         }
     }
-    var supportsLyrics: Bool { media?.bundleID == "com.apple.Music" }
+    var supportsLyrics: Bool { media.map { LyricsTrack.lyricsPlayers.contains($0.bundleID) } ?? false }
     var lyricsTrack: LyricsTrack? {
         guard supportsLyrics, let m = media else { return nil }
         return LyricsTrack(title: m.title, artist: m.artist, album: m.album,
-                           duration: Int(max(0, m.duration).rounded()), catalogID: m.storeID)
+                           duration: Int(max(0, m.duration).rounded()), catalogID: m.storeID, player: m.bundleID)
     }
     var lyricsPlaybackTime: TimeInterval { media?.lyricsPosition(seekFraction: seekFraction) ?? 0 }
     var lyricsVisible: Bool { lyricsRequested && supportsLyrics && shape == .expanded && body == .media }

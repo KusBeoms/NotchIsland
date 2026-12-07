@@ -64,7 +64,7 @@ extension App {
         if c.lyricsB.contentTintColor != lyricsTint { c.lyricsB.contentTintColor = lyricsTint }
         let lyricsLabel = lyricsRequested ? "가사 닫기" : "가사 보기"
         if c.lyricsB.accessibilityLabel() != lyricsLabel { c.lyricsB.setAccessibilityLabel(lyricsLabel) }
-        let lyricsTip = supportsLyrics ? lyricsLabel : "Apple Music 재생 중에 사용할 수 있습니다"
+        let lyricsTip = supportsLyrics ? lyricsLabel : "Apple Music 또는 Spotify 재생 중에 사용할 수 있습니다"
         if c.lyricsB.toolTip != lyricsTip { c.lyricsB.toolTip = lyricsTip }
         c.lyricsPane.update(lyrics.state, version: lyrics.version, time: lyricsPlaybackTime, duration: media?.duration, playing: media?.playing ?? false, advance: false)
         c.ending = b == .none && acts.isEmpty

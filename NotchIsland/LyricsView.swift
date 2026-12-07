@@ -402,7 +402,7 @@ final class LyricsPanelView: Flip {
         case .idle, .loading: return Notice(symbol: nil, title: "가사 준비 중…", detail: "잠시만 기다려 주세요")
         case .notFetched: return Notice(symbol: "quote.bubble", title: "음악 앱에서 가사를 열어 주세요",
                                         detail: "아직 받은 가사가 없습니다", canRequest: true)
-        case .noLyrics: return Notice(symbol: "music.note", title: "가사가 없는 곡입니다", detail: "Apple Music에 가사가 없습니다")
+        case .noLyrics: return Notice(symbol: "music.note", title: "가사가 없는 곡입니다", detail: "등록된 가사가 없습니다")
         case .cacheGone: return Notice(symbol: "arrow.triangle.2.circlepath", title: "음악 앱을 다시 실행해 주세요",
                                        detail: "가사 저장 파일이 삭제되었습니다")
         case .failed: return Notice(symbol: "exclamationmark.triangle", title: "가사를 읽을 수 없습니다", detail: "잠시 후 다시 확인합니다")
