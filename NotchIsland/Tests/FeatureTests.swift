@@ -631,6 +631,18 @@ assert(pinApp.pinOutlineState == .hidden && pinApp.pinOutline?.state == .hidden 
 assert(!pinApp.pinClosing)
 pinApp.lockProbe = { false }; pinApp.applyLockState()
 assert(pinApp.locked && pinApp.pinOutline?.state == .locked)                     // and back, still pinned
+do {   // Mission Control is told from the WindowManager's shield window; the Dock's full-screen window is there with an always-visible Dock too
+    func win(_ owner: String, _ layer: Int, _ w: Double, _ h: Double) -> [String: Any] {
+        [kCGWindowOwnerName as String: owner, kCGWindowLayer as String: layer,
+         kCGWindowBounds as String: CGRect(x: 0, y: 0, width: w, height: h).dictionaryRepresentation]
+    }
+    let size = CGSize(width: 1710, height: 1112)
+    let desktop = [win("Dock", 20, 1710, 1112), win("Window Server", 24, 1710, 38), win("WindowManager", -2147483624, 1710, 1112)]
+    assert(!App.missionControlUp(in: desktop, screen: size))                       // Dock always shown, plain desktop
+    assert(!App.missionControlUp(in: [], screen: size))
+    assert(App.missionControlUp(in: desktop + [win("WindowManager", 14, 1710, 226), win("WindowManager", 19, 1710, 1112)], screen: size))
+    assert(!App.missionControlUp(in: [win("WindowManager", 19, 100, 100)], screen: size))     // not full screen
+}
 pinApp.missionControl = true; pinApp.refreshUI()
 assert(pinApp.pinOutline?.state == .hidden)
 pinApp.missionControl = false; pinApp.refreshUI(); pinApp.applyShape()

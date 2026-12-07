@@ -19,11 +19,18 @@ extension App {
         return .collapsed
     }
 
-    /// Mission Control shows up as a full-screen window the Dock owns at layer 20. (Safe to ask on any thread.)
+    /// Mission Control (three fingers up) puts a full-screen shield window of the WindowManager at layer 19 on screen, and
+    /// nothing else does. The Dock's own full-screen window at layer 20 is NOT a sign: with the Dock always showing it is
+    /// there all the time. Window names are not used (they are hidden without the screen recording permission).
+    /// (Safe to ask on any thread.)
     static func missionControlUp(screen size: CGSize) -> Bool {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return false }
-        return list.contains { w in
-            guard (w[kCGWindowOwnerName as String] as? String) == "Dock", (w[kCGWindowLayer as String] as? Int) == 20,
+        return missionControlUp(in: list, screen: size)
+    }
+
+    static func missionControlUp(in list: [[String: Any]], screen size: CGSize) -> Bool {
+        list.contains { w in
+            guard (w[kCGWindowOwnerName as String] as? String) == "WindowManager", (w[kCGWindowLayer as String] as? Int) == 19,
                   let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return false }
             return r.width >= size.width - 1 && r.height >= size.height - 1
         }
