@@ -93,12 +93,13 @@ final class FrameDriver: NSObject {
 
     /// `body` gets the frame's duration and returns true when it is done. False: there is no screen to follow (the view is
     /// in no window), so the caller should jump to the end.
-    @discardableResult func start(in view: NSView, _ body: @escaping (CGFloat, CADisplayLink) -> Bool) -> Bool {
+    @discardableResult func start(in view: NSView, rate: CAFrameRateRange = Motion.frameRate,
+                                  _ body: @escaping (CGFloat, CADisplayLink) -> Bool) -> Bool {
         guard view.window != nil else { return false }
         self.body = body
         if link == nil {
             let l = view.displayLink(target: self, selector: #selector(tick(_:)))
-            l.preferredFrameRateRange = Motion.frameRate
+            l.preferredFrameRateRange = rate
             l.add(to: .main, forMode: .common)
             link = l; last = nil
         }

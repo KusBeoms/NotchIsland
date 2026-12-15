@@ -9,24 +9,33 @@ import IOKit.ps
 extension App {
     /// The main loop runs at 60Hz only while something is under way; when the island rests it drops to 30Hz
     /// (the light sensor's own rate), with a little tolerance so the system can coalesce the wakeups.
-    func scheduleStep(busy: Bool, deep: Bool = false) {
+    func scheduleStep(_ rate: StepRate) {
         stepTimer?.invalidate()
-        stepBusy = busy
-        stepDeep = deep && !busy
-        let rate: StepRate = busy ? .full : (stepDeep ? .deepIdle : .idle)
+        stepRate = rate
+        stepBusy = rate == .full
         let t = Timer(timeInterval: rate.interval, repeats: true) { [weak self] _ in self?.step() }
-        t.tolerance = busy ? 0.002 : 0.006
+        t.tolerance = stepBusy ? 0.002 : max(0.006, rate.interval / 10)
         RunLoop.main.add(t, forMode: .common)       // .common: also runs while a menu is open or a drag is in progress
         stepTimer = t
     }
+
+    /// Something the island shows right now changes with time, so it is redrawn ten times a second. Otherwise what changes
+    /// it says so (`setNeedsRefresh`), and a slow redraw is only the net under that.
+    var contentMoves: Bool {
+        shape == .expanded || shape == .peek || shape == .pressed || !atRest || pointerInside || hudActive || banner != nil
+            || alertText != nil || dropping || dialTracking || seekFraction != nil || timer.running || !transferMonitor.transfers.isEmpty
+    }
+    static let movingRefresh: TimeInterval = 0.095, restingRefresh: TimeInterval = 1
+
+    /// Something changed what the island shows: redraw at the next tick, which is now.
+    func setNeedsRefresh() { needsRefresh = true; wake() }
 
     /// Something the loop itself has to follow closely is under way. What is merely on screen does not need it: the island's
     /// motion runs on the display link, the pointer is told by mouse events, and its contents are redrawn 10 times a second
     /// at either rate.
     var stepNeedsFullRate: Bool {
         if islandSuppressed { return false }          // hidden: nothing moves on screen
-        let lyricsRunning = lyricsVisible && media?.playing == true      // the loop sets the next line going
-        return !atRest || hudActive || pressing || dragActive || dropping || scrollHolding || alertText != nil || banner != nil || lyricsRunning
+        return !atRest || hudActive || pressing || dragActive || dropping || scrollHolding || alertText != nil || banner != nil
     }
 
     /// Players that announce every play, pause and track change (see `watchMusicApps`).
@@ -37,14 +46,21 @@ extension App {
     /// makes a sound (one that starts is looked up right then, see `soundChanged`).
     var musicPollInterval: TimeInterval {
         if shape == .expanded { return 2 }
-        guard let m = media, m.playing else { return soundPlaying == false ? 60 : 5 }
-        return Self.announcingPlayers.contains(m.bundleID) ? 10 : 3
+        guard let m = media, anyPlaying else { return soundPlaying == false ? 60 : 5 }
+        return m.playing && others.isEmpty && Self.announcingPlayers.contains(m.bundleID) ? 10 : 3
     }
 
     /// Bluetooth and the sound output announce their changes (see `airPodsChanged`), so the periodic report (each time a
     /// process is started) is only the net under those notices. Right after one it is asked a few times: the device list,
     /// and then the battery level, can lag behind.
-    var airPodsPollInterval: TimeInterval { Date() < airSettleUntil ? 3 : 120 }
+    /// How often the helper looks by itself (it also looks at every notice).
+    var helperInterval: TimeInterval {
+        if islandSuppressed { return 30 }
+        if shape == .expanded || anyPlaying { return 1 }
+        return soundPlaying == false ? 10 : 3
+    }
+
+    var airPodsPollInterval: TimeInterval { Date() < airSettleUntil ? 3 : (airList.isEmpty ? 600 : 120) }
 
     // MARK: periodic work
 
@@ -60,7 +76,9 @@ extension App {
     func checkMissionControl(forced: Bool) {
         let visible = !acts.isEmpty || shape != .collapsed || pinned || locked
         let n = CFAbsoluteTimeGetCurrent()
-        guard MissionControlPolling.shouldCheck(islandVisible: visible, missionControlUp: missionControl, sinceLast: n - tMission, forced: forced) else { return }
+        guard forced || n - tMission >= MissionControlPolling.visibleInterval else { return }      // (asking for the input's age is a call of its own)
+        guard MissionControlPolling.shouldCheck(islandVisible: visible, missionControlUp: missionControl, sinceLast: n - tMission, forced: forced,
+                                                inputIdle: inputIdleSeconds()) else { return }
         guard !missionControlBusy else { if forced { missionControlRecheck = true }; return }
         tMission = n
         missionControlBusy = true
@@ -87,11 +105,11 @@ extension App {
     /// The lyrics move with the screen's own refresh (a timer drifts against it and judders). False: nothing to follow.
     @discardableResult func driveLyrics() -> Bool {
         if lyricsDriver.running { return true }
-        return lyricsDriver.start(in: c.lyricsPane) { [weak self] _, link in
+        return lyricsDriver.start(in: c.lyricsPane, rate: ambientFrameRate) { [weak self] _, link in
             guard let self, self.lyricsVisible else { return true }
-            let playing = self.media?.playing ?? false
+            let playing = self.shownMedia?.playing ?? false
             let lead = max(0, link.targetTimestamp - CACurrentMediaTime())       // draw for the moment the frame is shown
-            let time = self.media?.lyricsPosition(at: Date().addingTimeInterval(lead), seekFraction: self.seekFraction) ?? 0
+            let time = self.shownMedia?.lyricsPosition(at: Date().addingTimeInterval(lead), seekFraction: self.seekFraction) ?? 0
             guard self.c.lyricsPane.needsAdvance(at: time, playing: playing) else { return true }
             self.c.lyricsPane.advance(to: time, frameTime: hardwareSeconds() + lead, playing: playing)
             return false
@@ -167,8 +185,14 @@ extension App {
         NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] e in self?.pointerMoved(); return e }
     }
 
+    /// Deeper than any island that is not open (the wings, the row of further activities and its padding).
+    static let pointerBand: CGFloat = 160
+
     func pointerMoved() {
         guard !islandSuppressed else { return }
+        // Moves far below the island (nearly all of them) cannot change anything: no geometry is worked out for them.
+        if !pointerInside && !pointerOnNotch && shape != .expanded && notchPointerProbe == nil
+            && pointer().y < screen.frame.maxY - Self.pointerBand * uiScale { return }
         let inside = hoverZone.contains(designPointer), onNotch = overRealNotch
         guard inside != pointerInside || onNotch != pointerOnNotch else { return }     // only crossing an edge matters
         let entered = inside && !pointerInside, left = !inside && pointerInside
@@ -239,17 +263,17 @@ extension App {
         if due(&tVolume, 2) { pollVolume() }       // safety net only: volume changes normally arrive as events (watchVolume)
         if lyricsVisible {
             lyrics.refreshIfNeeded()
-            let playing = media?.playing ?? false
+            let playing = shownMedia?.playing ?? false
             // Keep presentation frames coming until paused motion has settled.
             if c.lyricsPane.needsAdvance(at: lyricsPlaybackTime, playing: playing), !driveLyrics() {
                 c.lyricsPane.advance(to: lyricsPlaybackTime, playing: playing)
             }
         }
         if due(&tBattery, 5) { pollBattery() }     // safety net; battery changes normally arrive from IOKit (watchBattery)
-        if due(&tMusic, musicPollInterval) { pollMusic() }
-        if let m = media, !m.playing, !demoMedia, demoActsN == nil, shape != .expanded,
-           now.timeIntervalSince(lastPlayingAt) > 4 { media = nil }     // paused for a while: let it go
-        checkMissionControl(forced: false)
+        if !islandSuppressed && due(&tMusic, musicPollInterval) { pollMusic() }
+        dropPausedPlayers(now: now)                   // paused for a while: let it go
+        helper.setInterval(helperInterval)
+        if !islandSuppressed { checkMissionControl(forced: false) }
         if due(&tCalendar, 15) { pollCalendar() }  // an event becomes an activity (or its alert is due) as time passes, with nothing else happening
         if due(&tAirPods, airPodsPollInterval) { pollAirPods() }    // system_profiler is heavy
 
@@ -280,17 +304,21 @@ extension App {
             }
         }
 
-        if !liveActivity && shape == .collapsed && atRest && !pinned && !stepBusy {
-            if !idleRefreshed { idleRefreshed = true; refreshUI() }     // resting and empty: one last refresh, then nothing to redraw
+        if islandSuppressed {
+            // nothing is seen: what comes back is redrawn when the island does (see `syncIslandVisibility`)
+        } else if !liveActivity && shape == .collapsed && atRest && !pinned && !stepBusy {
+            if !idleRefreshed || needsRefresh { idleRefreshed = true; needsRefresh = false; refreshUI() }     // resting and empty: then nothing to redraw
         } else {
             idleRefreshed = false
-            if tick % (stepBusy ? 6 : 3) == 0 { refreshUI() }           // content at 10Hz; shape/hover/press every frame
+            if due(&tRefresh, contentMoves ? Self.movingRefresh : Self.restingRefresh) || needsRefresh { needsRefresh = false; refreshUI() }
         }
         applyShape()
         if !sensorRecognizer.isIdle { sensorActiveAt = CFAbsoluteTimeGetCurrent() }      // a tap still waiting for its partner keeps the sampling up
         let wantFull = stepNeedsFullRate
         let restingCollapsed = !liveActivity && shape == .collapsed && atRest && !pinned
-        let want = StepRatePolicy.rate(needsFull: wantFull, restingCollapsed: restingCollapsed, sinceSensorActivity: CFAbsoluteTimeGetCurrent() - sensorActiveAt)
-        if wantFull != stepBusy || (!wantFull && (want == .deepIdle) != stepDeep) { scheduleStep(busy: wantFull, deep: want == .deepIdle) }
+        let canSleep = !sensorEnabled && atRest && !pointerInside && (shape == .collapsed || shape == .activity) && !dragActive
+        let want = StepRatePolicy.rate(needsFull: wantFull, restingCollapsed: restingCollapsed, sinceSensorActivity: CFAbsoluteTimeGetCurrent() - sensorActiveAt,
+                                       suppressed: islandSuppressed, canSleep: canSleep)
+        if want != stepRate { scheduleStep(want) }
     }
 }

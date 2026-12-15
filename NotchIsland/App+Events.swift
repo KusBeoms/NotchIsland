@@ -136,7 +136,7 @@ extension App {
     func soundChanged(_ playing: Bool?) {
         let started = playing == true && soundPlaying == false
         soundPlaying = playing
-        guard started, media?.playing != true, CFAbsoluteTimeGetCurrent() - tMusic >= 5 else { return }
+        guard started, !anyPlaying, CFAbsoluteTimeGetCurrent() - tMusic >= 5 else { return }
         tMusic = CFAbsoluteTimeGetCurrent()         // not also at the loop's next pass: the player may not have said what it plays yet
         pollMusicShortly()
     }
@@ -181,7 +181,7 @@ extension App {
     func setDisplayAsleep(_ asleep: Bool) {
         displayAsleep = asleep
         if asleep { stepTimer?.invalidate(); stepTimer = nil }
-        else if stepTimer == nil { scheduleStep(busy: true) }
+        else if stepTimer == nil { scheduleStep(.full) }
         refreshUI()                      // the equalizer (and its audio tap) stops or comes back: no loop does that while asleep
     }
 }

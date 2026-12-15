@@ -16,6 +16,7 @@ extension App {
     func isActive(_ k: ActKind) -> Bool {
         switch k {
         case .media: return media != nil
+        case .otherMedia(let app): return media != nil && other(app) != nil
         case .timer: return timer.started
         case .charging, .lowBattery: return demoActsN != nil && demoKinds.contains(k) // preview only; real battery events use transient banners
         case .airpods:    return demoActsN != nil && demoKinds.contains(k)       // real AirPods only show a banner when they connect
@@ -34,14 +35,20 @@ extension App {
         }
         for u in files where !actOrder.contains(.file(u)) { actOrder.append(.file(u)) }
         for t in transferMonitor.transfers where Settings.downloadsEnabled && !actOrder.contains(.transfer(t.id)) { actOrder.append(.transfer(t.id)) }
+        for o in others where media != nil && !actOrder.contains(.otherMedia(o.media.bundleID)) { actOrder.append(.otherMedia(o.media.bundleID)) }
         func gone(_ k: ActKind) -> Bool {
             switch k {
             case .file(let u): return !files.contains(u)
-            case .transfer: return !isActive(k)
+            case .transfer, .otherMedia: return !isActive(k)
             default: return false
             }
         }
-        for k in actOrder where gone(k) { if case .transfer = k { slotItems.removeValue(forKey: k) } }     // a transfer's views die with it
+        for k in actOrder where gone(k) {          // the views of a transfer or a further player die with it
+            switch k {
+            case .transfer, .otherMedia: slotItems.removeValue(forKey: k)
+            default: break
+            }
+        }
         actOrder.removeAll(where: gone)
         rank()
     }
@@ -70,6 +77,7 @@ extension App {
         if let chosen, sameActivity(chosen.kind, k), now.timeIntervalSince(chosen.at) < 60 { return 1 }
         switch k {
         case .media: return media?.playing == true ? 2 : 3
+        case .otherMedia(let app): return other(app)?.media.playing == true ? 2 : 3
         case .timer: return timer.running ? 2 : 3
         case .transfer: return 2
         case .file: return 4
@@ -103,7 +111,7 @@ extension App {
 
     func bodyFor(_ k: ActKind) -> Body {
         switch k {
-        case .media: return .media
+        case .media, .otherMedia: return .media
         case .timer: return .timer
         case .charging, .lowBattery, .airpods: return .banner
         case .privacy, .calendar, .transfer: return .info
@@ -292,7 +300,7 @@ extension App {
         if timer.finished, cardKind == .timer { return .timer }
         if alertText != nil { return .alert }
         switch cardKind {
-        case .media?: return .media
+        case .media?, .otherMedia?: return .media
         case .timer?: return .timer
         case .file(_)?: return .file
         case .charging?, .lowBattery?, .airpods?: return .banner
@@ -312,12 +320,16 @@ extension App {
     func showsDetail(_ k: ActKind) -> Bool {
         switch k { case .timer, .calendar, .transfer, .charging, .lowBattery: return true; default: return false }
     }
+    /// While several play, a player's side of the notch shows its cover and its own bars.
+    func pairsMedia(_ k: ActKind) -> Bool { !others.isEmpty && App.isMedia(k) }
     func slotView(_ k: ActKind) -> (view: NSView, size: CGSize) {
         guard let it = slotItem(k) else { return (NSView(), .zero) }
+        if pairsMedia(k), shape != .expanded, let pair = it.pair { return (pair, MediaPairView.size) }
         return showsDetail(k) ? (it.detail, it.detailSize) : (it.icon, CGSize(width: 24, height: 24))
     }
     func slotWing(_ k: ActKind) -> CGFloat {                       // room beside the notch for that slot
-        showsDetail(k) ? (slotItem(k)?.detailSize.width ?? 38) + 20 : iconWing
+        if pairsMedia(k) { return MediaPairView.size.width + 22 }
+        return showsDetail(k) ? (slotItem(k)?.detailSize.width ?? 38) + 20 : iconWing
     }
     var bannerWing: CGFloat { if case .airpods? = displayBanner { return 42 }; return 110 }       // AirPods: just the icon and the ring
     var expandedExtra: CGFloat { expandedExtraFor(body) }

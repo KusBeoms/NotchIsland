@@ -7,7 +7,8 @@
 모든 소스는 `NotchIsland/` 아래에 있다 (macOS 14+, Apple Silicon 전용, Swift + C 브리지).
 
 - `main.swift`: 진입점과 실행 인자(`--force-open`, `--demo-*` 등 테스트용 옵션).
-- `App.swift` 와 `App+*.swift`: `App` 클래스를 기능별로 나눈 extension (Actions, Brightness, Events, HUD, Keyboard, Layout, Menu, Panel, Polling, Render, Shape, Update 등).
+- `App.swift` 와 `App+*.swift`: `App` 클래스를 기능별로 나눈 extension (Actions, Brightness, Events, HUD, Keyboard, Layout, Menu, Panel, Players, Polling, Render, Shape, Update 등).
+- `NowPlayingHelper.swift`, `NowPlayingHelper.m`, `Resources/now-playing.pl`: 모든 플레이어의 재생 정보를 읽고 조작하는 도우미 (아래 "재생 정보").
 - 모델/모니터: `Media`, `Lyrics*`, `TimerModel`, `Battery`, `AirPods`, `CalendarModel`/`CalendarMonitor`, `TransferModel`/`TransferMonitor`, `Privacy`, `SoundMonitor`, `AudioLevels` 등. 화면 없이 테스트할 수 있게 순수 로직으로 둔다.
 - 화면: `IslandView`, `NotchShape`, `LyricsView`, `Overlay`, `SettingsWindow`, `UIScale`, `Motion`.
 - `Updater.swift`: GitHub Releases 자동 업데이트.
@@ -15,6 +16,25 @@
 - `als.c` (저장소 루트): 센서 확인용 단독 도구. 산출물 `/als` 는 `.gitignore` 대상.
 - `Resources/make-icon.swift`: 빌드 때 앱 아이콘을 생성한다.
 - `NotchIsland.entitlements`: 하드닝 런타임에 허용한 권한.
+
+## 재생 정보
+
+macOS 15.4 부터 MediaRemote 는 Apple 서명 프로세스만 쓸 수 있다. 그래서 `/usr/bin/perl` 이 `now-playing.pl` 로 `libnowplaying.dylib` (`NowPlayingHelper.m`) 를 읽어 들여, 앱이 켜져 있는 동안 계속 실행한다.
+
+- 표준 입력: `refresh`, `interval <초>`, `cmd <앱> <명령>`, `seek <앱> <초>`, `art <앱>`. 입력이 끝나면 종료한다.
+- 표준 출력: 한 줄에 JSON 하나. `{"players":[...]}` (바뀌었거나 `refresh` 일 때), `{"art":{...}}`.
+- 명령은 플레이어를 지정해 보내도 macOS 가 "지금 재생 중" 앱에게 넘긴다 (27.3 에서 확인). 그래서 대상 앱을 잠깐 "지금 재생 중" 으로 덮어쓰고 명령을 보낸 뒤 되돌린다.
+- 알림 관찰자는 큐를 지정하지 않는다 (`queue:nil` 뒤 메인 큐로 넘김). 메인 큐를 지정하면 알림을 보낸 MediaRemote 큐가 메인 스레드를 기다리고, 메인 스레드는 `refresh` 에서 그 큐의 답을 기다려 상태 보고가 끊긴다.
+- 비공개 API 라 macOS 업데이트로 깨질 수 있다. 도우미가 계속 죽으면 앱은 `osascript` 로 하나의 플레이어만 읽는다. 10 초 넘게 답이 없으면 도우미를 다시 시작한다.
+- 플레이어는 최대 3 곳 (`App.maxOthers` + 1). 이퀄라이저는 앱별 Core Audio process tap 을 쓴다 (`AudioLevels.of`). 브라우저는 도우미 프로세스가 소리를 내므로 번들 ID 접두사, 앱 번들 안의 실행 경로, responsible PID 로 앱의 프로세스를 찾는다.
+
+### 조작 확인
+
+조작 명령 시험은 실제 재생에 닿을 수 있으므로, 사용자가 음악을 듣는 중에는 하지 않는다.
+
+## 루프 주기
+
+`StepRatePolicy` 가 정한다. 움직일 때 60Hz, 대기 30 / 20Hz, 조도 센서가 꺼진 채 쉬면 4Hz, 창이 숨겨지면 (미러링, 잠금) 1Hz.
 
 ## 버전
 

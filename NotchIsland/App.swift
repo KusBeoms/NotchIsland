@@ -94,11 +94,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let soundMonitor = SoundMonitor()
     var soundPlaying: Bool?            // another app is making a sound (see SoundMonitor.swift); nil: cannot tell
     var media: Media? {
-        didSet {
-            if oldValue?.trackID != media?.trackID { cancelPendingSeek() }
-            lyrics.select(lyricsTrack)
-            if !supportsLyrics { lyricsRequested = false }
-        }
+        didSet { playerChanged(oldValue?.trackID, media?.trackID) }
+    }
+    var others: [OtherPlayer] = [] {                    // further players, in the order they started (see App+Players.swift)
+        didSet { if oldValue.map(\.media.trackID) != others.map(\.media.trackID) { playerChanged(nil, nil) } }
+    }
+    let helper = NowPlayingHelper()
+    var latestPlayers: [Media] = []
+    var missingPlayers: [String: Date] = [:]
+    var holdApp: String?                                // whose old state the holds after a tap are about
+    private func playerChanged(_ old: Media.TrackID?, _ new: Media.TrackID?) {
+        if old != new, others.isEmpty || old == seekTrack { cancelPendingSeek() }
+        lyrics.select(lyricsTrack)
+        if !supportsLyrics && media?.bundleID != App.musicApp && other(App.musicApp) == nil { lyricsRequested = false }
     }
     var lyrics = LyricsController()
     var musicLyricsRequest: (@escaping (MusicLyricsRequest.Outcome) -> Void) -> Void = MusicLyricsRequest.perform   // tests replace it
@@ -108,13 +116,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !oldValue && lyricsRequested { c.lyricsPane.resetBrowsing() }      // opened again: not where it was left scrolled
         }
     }
-    var supportsLyrics: Bool { media?.bundleID == "com.apple.Music" }
+    static let musicApp = "com.apple.Music"
+    var supportsLyrics: Bool { shownMedia?.bundleID == App.musicApp }
     var lyricsTrack: LyricsTrack? {
-        guard supportsLyrics, let m = media else { return nil }
+        guard supportsLyrics, let m = shownMedia else { return nil }
         return LyricsTrack(title: m.title, artist: m.artist, album: m.album,
                            duration: Int(max(0, m.duration).rounded()), catalogID: m.storeID)
     }
-    var lyricsPlaybackTime: TimeInterval { media?.lyricsPosition(seekFraction: seekFraction) ?? 0 }
+    var lyricsPlaybackTime: TimeInterval { shownMedia?.lyricsPosition(seekFraction: seekFraction) ?? 0 }
     var lyricsVisible: Bool { lyricsRequested && supportsLyrics && shape == .expanded && body == .media }
 
     var lastPlayingAt = Date.distantPast
@@ -252,7 +261,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var outDebounce: Timer?
 
     // state of App+Step.swift
-    var stepTimer: Timer?, stepBusy = false, stepDeep = false
+    var stepTimer: Timer?, stepBusy = false, stepRate = StepRate.idle
+    var needsRefresh = false, tRefresh = 0.0
     var sensorWasOn = false, sensorDt = 0.0, lastSensorSample = 0.0, lastSensorReading = 0.0
     var sensorEnabled = true, tSensorConfig = 0.0, sensorActiveAt = 0.0     // sensorActiveAt: CFAbsoluteTime of the last finger-like reading
     var tTimerSave = 0.0, savedTimer: TimerSnapshot?
@@ -320,6 +330,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             s.dismissIsland()                        // click anywhere outside the island closes it
         }
         watchPointer()
+        for mask in [NSEvent.EventTypeMask.leftMouseDown, .leftMouseDragged] {      // the loop may be resting when a file drag begins
+            NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+                guard let self, self.stepRate == .sensorless else { return }
+                self.trackFileDrag(NSEvent.mouseLocation)
+                if self.dragActive { self.wake() }
+            }
+        }
         if ProcessInfo.processInfo.environment["NI_TEST_SIGNALS"] != nil {     // test hook: simulate the sensor
             signal(SIGUSR1, SIG_IGN); signal(SIGUSR2, SIG_IGN); signal(SIGWINCH, SIG_IGN); signal(SIGURG, SIG_IGN)
             signal(SIGHUP, SIG_IGN)
@@ -381,7 +398,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.showGuide() }
         }
         refreshUI()
-        scheduleStep(busy: true)
+        scheduleStep(.full)
         airMonitor.onChange = { [weak self] in self?.airPodsChanged() }
         airMonitor.start()
         soundMonitor.onChange = { [weak self] playing in self?.soundChanged(playing) }
@@ -421,6 +438,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         islandShortcut.start()
         accessibilityLabels()
         let n0 = CFAbsoluteTimeGetCurrent()          // stagger the first polls so launch does not run every helper at once
+        startHelper()
         tMusic = 0; tAirPods = n0 - 119; tFiles = n0; tVolume = n0; tBattery = n0     // what plays at once, AirPods a second later
         tPasteSweep = n0 - 6 * 3600 + 60         // old pasted files are swept a minute in, after renamed ones have been found again
     }

@@ -4,10 +4,51 @@ import AudioToolbox
 import CoreAudio
 import IOKit.ps
 
-/// Real-time spectrum of whatever the Mac is playing: a global Core Audio process tap (macOS 14.2+; needs the
+/// Real-time spectrum of whatever the Mac is playing (or of one app alone, while two play): a Core Audio process tap (macOS 14.2+; needs the
 /// "system audio recording" permission, NOT screen recording) feeds a 1024-point FFT, folded into four bands.
 final class AudioLevels {
-    static let shared = AudioLevels()
+    static let shared = AudioLevels(app: nil)
+    /// The app whose sound this hears; nil: everything.
+    let app: String?
+    private var tapped = Set<AudioObjectID>()      // that app's audio processes, as the tap was built
+    private static var perApp: [String: AudioLevels] = [:]      // main thread only
+    static func of(_ app: String?) -> AudioLevels {
+        guard let app else { return shared }
+        if let known = perApp[app] { return known }
+        let made = AudioLevels(app: app)
+        perApp[app] = made
+        return made
+    }
+    private init(app: String?) { self.app = app }
+
+    /// Is the audio process `bundle` / `path` part of `app`? Its helpers go by other names (Chromium's audio comes from
+    /// "company.thebrowser.browser.helper" for Dia), but their programs sit inside the app, and macOS holds the app
+    /// responsible for them (WebKit's GPU process speaks for Safari).
+    static func belongs(bundle: String, path: String, responsibleBundle: String?, appPath: String?, to app: String) -> Bool {
+        if bundle == app || bundle.hasPrefix(app + ".") || responsibleBundle == app { return true }
+        guard let appPath, !path.isEmpty else { return false }
+        return path.hasPrefix(appPath + "/")
+    }
+
+    private typealias Responsible = @convention(c) (pid_t) -> pid_t
+    private static let responsiblePID: Responsible? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
+        .map { unsafeBitCast($0, to: Responsible.self) }
+
+    static func processes(of app: String) -> Set<AudioObjectID> {
+        let appPath = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app)?.path
+        var found = Set<AudioObjectID>()
+        for id in PrivacyMonitor.audioIDs(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) {
+            let pid = pid_t(PrivacyMonitor.audioUInt32(id, kAudioProcessPropertyPID) ?? 0)
+            var a = PrivacyMonitor.audioAddress(kAudioProcessPropertyBundleID)
+            var name: Unmanaged<CFString>?; var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+            let bundle = AudioObjectGetPropertyData(id, &a, 0, nil, &size, &name) == noErr ? (name?.takeRetainedValue() as String? ?? "") : ""
+            var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+            let path = proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : ""
+            let owner = responsiblePID.map { $0(pid) }.flatMap { $0 > 0 && $0 != pid ? NSRunningApplication(processIdentifier: $0)?.bundleIdentifier : nil }
+            if belongs(bundle: bundle, path: path, responsibleBundle: owner, appPath: appPath, to: app) { found.insert(id) }
+        }
+        return found
+    }
     /// Written on the audio queue, read 30 times a second on the main thread: guarded, because an unsynchronised Swift array
     /// that is replaced while another thread reads it can hand out a torn buffer (that was the crash after hours of uptime).
     private let bandLock = NSLock()
@@ -31,6 +72,8 @@ final class AudioLevels {
     private let n = 1024
     private var ring = [Float](repeating: 0, count: 1024), fill = 0, ringPos = 0     // ring: circular, oldest sample at ringPos
     private var ordered = [Float](repeating: 0, count: 1024)                      // scratch: the ring in time order
+    private var windowed = [Float](repeating: 0, count: 1024)                     // ... and the FFT's own, kept from one look to the next
+    private var real = [Float](repeating: 0, count: 512), imaginary = [Float](repeating: 0, count: 512), magnitudes = [Float](repeating: 0, count: 512)
     private let window = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: 1024, isHalfWindow: false)
     private var lastAnalysis = 0.0
     private var peaks = [Float](repeating: 0.0001, count: 5)
@@ -61,6 +104,11 @@ final class AudioLevels {
         t.setEventHandler { [weak self] in
             guard let s = self, s.users > 0 else { return }
             let now = CFAbsoluteTimeGetCurrent()
+            if let app = s.app {
+                let current = AudioLevels.processes(of: app)
+                if current != s.tapped { s.restart(); return }     // the app's audio processes came or went
+                if current.isEmpty { return }                      // nothing to hear yet: the bars rest
+            }
             if s.failed { if now - s.startedAt > 5 { s.restart() } }                         // setup failed (e.g. right after a device change): try again
             else if now - s.startedAt > 2, now - s.lastBlock > 2 { s.restart() }              // blocks stopped arriving
             else {                                                                            // blocks arrive but only silence: perhaps a stale tap
@@ -88,7 +136,14 @@ final class AudioLevels {
         guard #available(macOS 14.2, *), ProcessInfo.processInfo.environment["NI_NOAUDIO"] == nil else { return }
         startedAt = CFAbsoluteTimeGetCurrent(); lastBlock = startedAt; lastSound = startedAt
         failed = false
-        let desc = CATapDescription(monoGlobalTapButExcludeProcesses: [])
+        let desc: CATapDescription
+        if let app {
+            tapped = Self.processes(of: app)
+            guard !tapped.isEmpty else { return }
+            desc = CATapDescription(monoMixdownOfProcesses: Array(tapped))
+        } else {
+            desc = CATapDescription(monoGlobalTapButExcludeProcesses: [])
+        }
         desc.uuid = UUID(); desc.muteBehavior = .unmuted; desc.isPrivate = true
         guard AudioHardwareCreateProcessTap(desc, &tap) == noErr else { failed = true; return }
         var outUID: String?
@@ -139,26 +194,23 @@ final class AudioLevels {
         let now = CFAbsoluteTimeGetCurrent()
         lastBlock = now; live = true
         if peak > 1e-5 { lastSound = now; silentRestarts = 0 }
-        guard now - lastAnalysis >= 1.0 / 40 else { return }       // the bars only redraw at 30Hz: no need for a FFT per audio block
+        guard now - lastAnalysis >= 1.0 / 30 else { return }       // the bars only redraw at 30Hz: no need for a FFT per audio block
         lastAnalysis = now
         analyse()
     }
 
     private func analyse() {
         guard let fft else { return }
-        var win = [Float](repeating: 0, count: n)
         ordered.replaceSubrange(0..<(n - ringPos), with: ring[ringPos...])
         ordered.replaceSubrange((n - ringPos)..<n, with: ring[..<ringPos])
-        vDSP.multiply(ordered, window, result: &win)
-        var re = [Float](repeating: 0, count: n / 2), im = [Float](repeating: 0, count: n / 2)
-        var mags = [Float](repeating: 0, count: n / 2)
-        re.withUnsafeMutableBufferPointer { rp in im.withUnsafeMutableBufferPointer { ip in
+        vDSP.multiply(ordered, window, result: &windowed)
+        real.withUnsafeMutableBufferPointer { rp in imaginary.withUnsafeMutableBufferPointer { ip in
             var sp = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
-            win.withUnsafeBufferPointer { w in
+            windowed.withUnsafeBufferPointer { w in
                 w.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: n / 2) { vDSP_ctoz($0, 2, &sp, 1, vDSP_Length(n / 2)) }
             }
             fft.forward(input: sp, output: &sp)
-            vDSP.absolute(sp, result: &mags)
+            vDSP.absolute(sp, result: &magnitudes)
         } }
         let hz = Float(48000) / Float(n)                       // good enough: 44.1k/48k differ by under 9%
         let edges: [Float] = [40, 150, 500, 1600, 5000, 13000]
@@ -166,7 +218,7 @@ final class AudioLevels {
         for k in 0..<5 {
             let lo = max(1, Int(edges[k] / hz)), hi = min(n / 2 - 1, Int(edges[k + 1] / hz))
             guard hi > lo else { continue }
-            let e = vDSP.mean(Array(mags[lo...hi]))
+            let e = magnitudes.withUnsafeBufferPointer { vDSP.mean(UnsafeBufferPointer(rebasing: $0[lo...hi])) }
             peaks[k] = max(e, peaks[k] * 0.995)                // slow auto-gain: lively at any volume
             out[k] = peaks[k] > 0.001 ? min(1, pow(e / peaks[k], 0.8)) : 0
         }

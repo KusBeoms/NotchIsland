@@ -53,6 +53,7 @@ extension App {
     func syncIslandVisibility() {
         let hide = islandSuppressed
         guard hide != windowsHidden else { return }
+        tMusic = 0; setNeedsRefresh()                  // the loop crawls while hidden: catch up at once
         windowsHidden = hide
         cancelPress(); dragActive = false; dragEntered = false; dragNear = false     // nothing of an interrupted pointer state may linger
         if hide {

@@ -87,6 +87,7 @@ extension App {
     func activityName(_ kind: ActKind) -> String {
         switch kind {
         case .media: return "미디어: \(TextClip.tail(media?.title ?? "재생 중", limit: 40))"
+        case .otherMedia(let app): return "미디어: \(TextClip.tail(other(app)?.media.title ?? "재생 중", limit: 40))"
         case .timer:
             if let set = timer.pomodoro { return "포모도로 \(set.label): \(timer.text())" }
             return timer.finished ? "타이머 완료" : "타이머: \(timer.text())"
@@ -242,7 +243,7 @@ extension App {
 
     /// Bring the app that is playing to the front (Music, Spotify, the browser with the video...).
     func openSourceApp() {
-        guard let id = media?.bundleID, !id.isEmpty else { return }
+        guard let id = shownMedia?.bundleID, !id.isEmpty else { return }
         if let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).first {
             running.activate(options: [.activateAllWindows])
         } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {

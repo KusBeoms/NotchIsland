@@ -18,6 +18,11 @@ extension App {
     /// The slot views of an activity. Files get theirs on demand: the file's own icon, nothing else.
     func slotItem(_ k: ActKind) -> SlotItem? {
         if let it = slotItems[k] { return it }
+        if case .otherMedia = k {
+            let it = makeMediaSlotItem()
+            slotItems[k] = it
+            return it
+        }
         if case .transfer = k {                                 // a progress ring, and the percentage beside it
             let ring = RingView(); ring.color = transferTint
             let it = SlotItem(icon: ring, detail: makeLabel(13, .semibold, transferTint, mono: true, align: .right), detailSize: CGSize(width: 46, height: 18))
@@ -40,8 +45,27 @@ extension App {
     /// The tag beside the notch in the kind's colour (its lighter shade reads well on black).
     func fileTagColor(_ kind: FileKind) -> NSColor { kind.usesSystemIcon ? NSColor(white: 1, alpha: 0.75) : kind.colors.0 }
 
+    private func makeMediaSlotItem() -> SlotItem {
+        let it = SlotItem(icon: ArtView(radius: 6), detail: EqView(), detailSize: CGSize(width: 20, height: 16))
+        it.pair = MediaPairView()
+        return it
+    }
+
+    private func refreshPlayer(_ it: SlotItem, _ m: Media?, _ picture: NSImage?, _ color: NSColor) {
+        let source = others.isEmpty ? nil : m?.bundleID          // one player: the bars follow everything the Mac plays
+        var views: [(ArtView?, EqView?)] = [(it.icon as? ArtView, it.detail as? EqView)]
+        views.append((it.pair?.art, it.pair?.eq))
+        for (art, eq) in views {
+            art?.setImage(picture)
+            guard let eq else { continue }
+            eq.color = color; eq.source = source
+            let onScreen = usedViews.contains { $0 === eq || $0 === eq.superview }
+            eq.setPlaying(m?.playing == true && !islandUnseen && onScreen)
+        }
+    }
+
     func makeSlotItems() {
-        slotItems[.media] = SlotItem(icon: ArtView(radius: 6), detail: EqView(), detailSize: CGSize(width: 20, height: 16))
+        slotItems[.media] = makeMediaSlotItem()
         slotItems[.timer] = SlotItem(icon: TimerRing(),
                                      detail: makeLabel(13, .semibold, accent, mono: true, align: .right), detailSize: CGSize(width: 46, height: 18))
         slotItems[.charging] = SlotItem(icon: symbolView("bolt.fill", 15, bannerGreen),
@@ -73,9 +97,9 @@ extension App {
                 if tag.textColor != color { tag.textColor = color }
             }
         }
-        if let it = slotItem(.media), let art = it.icon as? ArtView, let eq = it.detail as? EqView {
-            art.setImage(artwork); eq.color = artColor
-            eq.setPlaying(media?.playing == true && !islandUnseen && usedViews.contains(where: { $0 === eq }))
+        if let it = slotItem(.media) { refreshPlayer(it, media, artwork, artColor) }
+        for o in others {
+            if let it = slotItem(.otherMedia(o.media.bundleID)) { refreshPlayer(it, o.media, o.artwork, o.color) }
         }
         if let it = slotItem(.timer), let l = it.detail as? NSTextField {
             setText(l, timer.text())

@@ -54,24 +54,26 @@ extension App {
         let heroes = places == heroPlaces ? [:] : heroPlacements()
         heroPlaces = places
         c.body = b
-        if !acts.contains(.media) { lyricsRequested = false }      // switching to another activity keeps the lyrics for when the music card returns
+        if !acts.contains(where: App.isMedia) { lyricsRequested = false }      // switching to another activity keeps the lyrics for when the music card returns
         c.lyricsVisible = lyricsVisible
         c.mediaCardWidth = shape == .expanded && b == .media ? expandedCardWidth - 2 * earRadius(notchH + expandedExtraFor(.media)) : nil
         c.lyricsB.isEnabled = supportsLyrics
-        let artTip = lyricsVisible ? media.map { m in [m.title, m.artist].filter { !$0.isEmpty }.joined(separator: " — ") + " · 탭하면 재생 / 일시정지" } : nil
+        lyrics.select(lyricsTrack)                  // the card may have turned to another player
+        if let t = seekTrack, t != shownMedia?.trackID { cancelPendingSeek() }
+        let artTip = lyricsVisible ? shownMedia.map { m in [m.title, m.artist].filter { !$0.isEmpty }.joined(separator: " — ") + " · 탭하면 재생 / 일시정지" } : nil
         if c.art.toolTip != artTip { c.art.toolTip = artTip; c.art.setAccessibilityLabel(artTip ?? "") }
-        let lyricsTint: NSColor = lyricsRequested ? artColor : .white
+        let lyricsTint: NSColor = lyricsRequested ? shownArtColor : .white
         if c.lyricsB.contentTintColor != lyricsTint { c.lyricsB.contentTintColor = lyricsTint }
         let lyricsLabel = lyricsRequested ? "가사 닫기" : "가사 보기"
         if c.lyricsB.accessibilityLabel() != lyricsLabel { c.lyricsB.setAccessibilityLabel(lyricsLabel) }
         let lyricsTip = supportsLyrics ? lyricsLabel : "Apple Music 재생 중에 사용할 수 있습니다"
         if c.lyricsB.toolTip != lyricsTip { c.lyricsB.toolTip = lyricsTip }
-        c.lyricsPane.update(lyrics.state, version: lyrics.version, time: lyricsPlaybackTime, duration: media?.duration, playing: media?.playing ?? false, advance: false)
+        c.lyricsPane.update(lyrics.state, version: lyrics.version, time: lyricsPlaybackTime, duration: shownMedia?.duration, playing: shownMedia?.playing ?? false, advance: false)
         c.ending = b == .none && acts.isEmpty
 
         let kind = cardKind
         c.transition(to: String(describing: kind) + String(describing: b),
-                     track: b == .media ? (media.map { $0.title + "\u{1}" + $0.artist } ?? "") : "",
+                     track: b == .media ? (shownMedia.map { $0.title + "\u{1}" + $0.artist } ?? "") : "",
                      direction: slideDirection(from: shownKind, to: kind))
         shownKind = kind; shownExpanded = shape == .expanded
         if shape == .expanded, let kind, b == bodyFor(kind) { chosen = (kind, Date()) }      // what is being looked at
@@ -222,12 +224,13 @@ extension App {
         }
 
         // Balance the audio subscription even when the now-playing item disappears entirely.
-        c.bodyEq.setPlaying(media?.playing == true && shape == .expanded && body == .media && !islandUnseen)
+        c.bodyEq.source = others.isEmpty ? nil : shownMedia?.bundleID
+        c.bodyEq.setPlaying(shownMedia?.playing == true && shape == .expanded && body == .media && !islandUnseen)
         // media pieces
-        if let m = media {
+        if let m = shownMedia {
             setText(c.titleL, m.title)
             setText(c.artistL, m.artist)
-            c.art.setImage(artwork)
+            c.art.setImage(shownArtwork)
             let e = seekFraction.map { Double($0) * m.duration } ?? m.elapsedNow
             setText(c.elapsedL, mmss(e))
             setText(c.remainL, m.duration > 0 ? "-" + mmss(m.duration - e) : "")
@@ -237,7 +240,7 @@ extension App {
             c.progress.fraction = m.duration > 0 ? CGFloat(e / m.duration) : 0
             c.progress.isHidden = m.duration <= 0
             setSymbol(c.playB, m.playing ? "pause.fill" : "play.fill", 30)
-            c.bodyEq.color = artColor
+            c.bodyEq.color = shownArtColor
         }
     }
 }

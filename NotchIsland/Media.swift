@@ -76,6 +76,29 @@ if (req) {
 out;
 """
 
+/// A line from the now-playing helper (NowPlayingHelper.m): every player there is, or a player's cover.
+enum HelperMessage {
+    case players([Media])
+    case art(app: String, title: String, data: Data)
+}
+
+func parseHelperLine(_ line: String, receivedAt: Date) -> HelperMessage? {
+    guard let d = line.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+    if let art = j["art"] as? [String: String], let app = art["app"], let base64 = art["data"] {
+        return .art(app: app, title: art["title"] ?? "", data: Data(base64Encoded: base64, options: .ignoreUnknownCharacters) ?? Data())
+    }
+    guard let list = j["players"] as? [[String: Any]] else { return nil }
+    return .players(list.compactMap { p in
+        guard let app = p["app"] as? String, let title = p["title"] as? String else { return nil }
+        func num(_ k: String) -> Double { (p[k] as? NSNumber)?.doubleValue ?? 0 }
+        let at = num("at")                                   // when `elapsed` was true
+        let readAt = at > 0 && at <= receivedAt.timeIntervalSince1970 + 1 ? Date(timeIntervalSince1970: at) : receivedAt
+        return Media(title: title, artist: p["artist"] as? String ?? "", playing: num("rate") > 0, duration: num("duration"),
+                     elapsed: num("elapsed"), readAt: readAt, storeID: p["id"] as? String ?? "", bundleID: app,
+                     album: p["album"] as? String ?? "")
+    })
+}
+
 /// Runs a tool with a watchdog and returns its stdout.
 func runTool(_ path: String, _ args: [String], timeout: TimeInterval = 4) -> Data {
     let p = Process()

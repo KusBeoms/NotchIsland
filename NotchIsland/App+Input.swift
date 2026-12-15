@@ -44,7 +44,7 @@ extension App {
         if notchPress { updateLockBorder() }         // the dashes start to stretch under the finger
         lyricsHoldFired = false
         if pressedWhileExpanded {                    // already open: the release (a tap) closes it ...
-            if cardKind == .media && supportsLyrics && body == .media && !overRealNotch {    // ... but holding a music card toggles the lyrics
+            if App.isMedia(cardKind) && supportsLyrics && body == .media && !overRealNotch {    // ... but holding a music card toggles the lyrics
                 longPressTimer?.invalidate()
                 let t = Timer(timeInterval: LyricsPanelView.holdDelay, repeats: false) { [weak self] _ in
                     guard let s = self, s.pressedWhileExpanded, s.shape == .expanded, s.body == .media, s.supportsLyrics else { return }
@@ -113,7 +113,7 @@ extension App {
     /// Where the island is when the sensor is covered: the gestures can be set per context (see SensorGestureMap).
     var sensorContext: SensorContext {
         guard shape == .expanded || pinned else { return .closed }
-        if shape == .expanded && cardKind == .media && body == .media && supportsLyrics { return .openMusic }
+        if shape == .expanded && App.isMedia(cardKind) && body == .media && supportsLyrics { return .openMusic }
         if cardKind == .timer && body == .timer && timer.mode == .stopwatch { return .openStopwatch }
         return .openOther
     }
@@ -193,7 +193,7 @@ extension App {
         guard supportsLyrics else { return }
         lyricsRequested.toggle()
         if lyricsRequested {
-            selected = .media; pinned = true
+            selected = mediaKind(of: shownMedia?.bundleID); pinned = true
             lyrics.select(lyricsTrack)
             lyrics.requestNow()                      // asked for explicitly: no waiting for a back-off
             lyrics.refreshIfNeeded()

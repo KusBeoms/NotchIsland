@@ -3,6 +3,7 @@ import Accelerate
 import AudioToolbox
 import CoreAudio
 import IOKit.ps
+import ImageIO
 
 // MARK: - Artwork (from the player itself; Apple's public iTunes lookup by store id when the player has none)
 
@@ -105,7 +106,20 @@ func parseArtwork(_ s: String, title: String) -> NSImage? {
           let j = try? JSONSerialization.jsonObject(with: json) as? [String: String],
           j["title"] == title, let base64 = j["data"],
           let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) else { return nil }
-    return NSImage(data: data)
+    return coverImage(data)
+}
+
+/// The largest side a cover is kept at: players hand over originals of several thousand pixels, tens of MB each once decoded.
+let coverPixels = 300
+
+/// The picture in `data`, no larger than `coverPixels`.
+func coverImage(_ data: Data) -> NSImage? {
+    let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                    kCGImageSourceCreateThumbnailWithTransform: true,
+                                    kCGImageSourceThumbnailMaxPixelSize: coverPixels]
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+    return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
 }
 
 /// The cover of whatever is playing, as the player itself hands it over (no store id needed).
@@ -132,7 +146,7 @@ func fetchArtwork(storeID: String, completion: @escaping (NSImage?) -> Void) {
               let u100 = r["artworkUrl100"] as? String,
               let imgURL = URL(string: u100.replacingOccurrences(of: "100x100bb", with: "300x300bb")) else { completion(nil); return }
         var r2 = URLRequest(url: imgURL); r2.timeoutInterval = 8
-        URLSession.shared.dataTask(with: r2) { d2, _, _ in completion(d2.flatMap { NSImage(data: $0) }) }.resume()
+        URLSession.shared.dataTask(with: r2) { d2, _, _ in completion(d2.flatMap(coverImage)) }.resume()
     }.resume()
 }
 

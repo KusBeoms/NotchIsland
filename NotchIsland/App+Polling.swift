@@ -108,10 +108,16 @@ extension App {
 
     func pollMusic() {
         guard !musicBusy, !demoMedia, demoActsN == nil, ProcessInfo.processInfo.environment["NI_NOMEDIA"] == nil else { return }   // NI_NOMEDIA=1: test hook
+        if helper.alive { helper.refresh(); return }
+        if helper.starting { return }
         musicBusy = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let r = queryNowPlaying()
-            DispatchQueue.main.async { self?.applyPolled(r); self?.musicBusy = false }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if !self.helper.alive { self.applyPolled(r) }      // the helper knows better once it answers
+                self.musicBusy = false
+            }
         }
     }
 
@@ -163,8 +169,7 @@ extension App {
 
     private func artworkArrived(_ image: NSImage?, _ color: NSColor?, for id: String) {
         if let image, let color {
-            artCache[id] = (image, color)
-            if artCache.count > 40, let other = artCache.keys.first(where: { $0 != id }) { artCache.removeValue(forKey: other) }
+            remember(image, color, for: id)
         }
         guard artworkWanted == id else { return }                             // the song has moved on
         if let image, let color { artwork = image; artColor = color; return }

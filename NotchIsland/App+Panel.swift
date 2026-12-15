@@ -109,7 +109,7 @@ extension App {
         guard let outline = pinOutline else { return }
         if state != .hidden {
             updateOutlineGeometry()
-            outline.setColor((body == .media ? artColor : accent).cgColor)
+            outline.setColor((body == .media ? shownArtColor : accent).cgColor)
         }
         outline.show(state, tapped: tapped)
     }

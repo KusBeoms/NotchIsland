@@ -793,11 +793,17 @@ rateApp.musicDebounce?.invalidate(); rateApp.musicDebounce = nil
 rateApp.soundChanged(false); rateApp.soundChanged(true); assert(rateApp.musicDebounce == nil)
 rateApp.soundChanged(false); rateApp.tMusic = 0; rateApp.media = track(); rateApp.soundChanged(true)
 assert(rateApp.musicDebounce == nil)
-// AirPods: the report is a safety net, asked often only right after a Bluetooth or output notice
-assert(rateApp.airPodsPollInterval == 120)
+// AirPods: the report is a safety net (rare while no headphones are connected), asked often only right after a notice
+assert(rateApp.airPodsPollInterval == 600)
+rateApp.airList = [AirPodsInfo(name: "pods", symbol: "airpodspro", level: 50)]; assert(rateApp.airPodsPollInterval == 120)
 rateApp.airPodsChanged(); assert(rateApp.airPodsPollInterval == 3)
 rateApp.airRefreshWork?.cancel()                                                          // no real report in a test
 rateApp.airSettleUntil = .distantPast; assert(rateApp.airPodsPollInterval == 120)
+// a resting island that shows nothing which changes with time is redrawn once a second, not ten times
+rateApp.atRest = true; rateApp.pointerInside = false; rateApp.shape = .activity
+assert(!rateApp.contentMoves)
+rateApp.shape = .expanded; assert(rateApp.contentMoves); rateApp.shape = .activity
+rateApp.timer.toggle(); assert(rateApp.contentMoves); rateApp.timer.reset()
 // a sleeping screen stops the loop and the equalizer, also when an event redraws meanwhile; waking brings both back
 let sleepApp = makeTestApp()
 sleepApp.media = track(); sleepApp.refreshUI(); sleepApp.applyShape(); sleepApp.refreshUI()
@@ -1035,3 +1041,93 @@ do {
     scaled.link?.invalidate(); scaled.panel.orderOut(nil)
     print("Display scaling checks passed")
 }
+
+
+// Icon buttons show the whole glyph on a scaled display too. There AppKit sizes a self-drawing button's glyph layer to the
+// symbol's alignment rect, cutting the top and bottom off, unless the image may be scaled down.
+func glyphLayerHeight(scale k: CGFloat, swapping: Bool) -> CGFloat {
+    let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 50 * k, height: 40 * k), styleMask: .borderless,
+                          backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let root = NSView(frame: NSRect(x: 0, y: 0, width: 50 * k, height: 40 * k))
+    root.wantsLayer = true; root.setBoundsSize(NSSize(width: 50, height: 40)); window.contentView = root
+    let button = makeSymbolButton(swapping ? "pause.fill" : "play.fill", 30, .white)
+    button.frame = NSRect(x: 0, y: 0, width: 50, height: 40)
+    root.addSubview(button); window.orderFrontRegardless()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    if swapping { setSymbol(button, "play.fill", 30); RunLoop.main.run(until: Date().addingTimeInterval(0.3)) }
+    let height = button.layer?.sublayers?.map(\.frame.height).max() ?? button.bounds.height
+    window.orderOut(nil)
+    return height
+}
+for swapping in [false, true] {
+    let height = glyphLayerHeight(scale: 1.163, swapping: swapping)
+    assert(height >= 31, "play.fill is clipped on a scaled display: \(height)pt")
+}
+print("Symbol button checks passed")
+
+// Hidden islands crawl, and with the sensor off a resting loop sleeps; anything moving still runs flat out.
+assert(StepRatePolicy.rate(needsFull: false, restingCollapsed: false, sinceSensorActivity: 0, suppressed: true) == .hidden)
+assert(StepRatePolicy.rate(needsFull: false, restingCollapsed: true, sinceSensorActivity: 60, canSleep: true) == .sensorless)
+assert(StepRatePolicy.rate(needsFull: true, restingCollapsed: false, sinceSensorActivity: 0, canSleep: true) == .full)
+// Mission Control takes input to enter: an idle user needs no close watch
+assert(!MissionControlPolling.shouldCheck(islandVisible: true, missionControlUp: false, sinceLast: 0.5, forced: false, inputIdle: 10))
+assert(MissionControlPolling.shouldCheck(islandVisible: true, missionControlUp: false, sinceLast: 0.2, forced: false, inputIdle: 0.1))
+assert(MissionControlPolling.shouldCheck(islandVisible: true, missionControlUp: false, sinceLast: 1, forced: false, inputIdle: 10))
+// a cover is kept no larger than it is shown
+let bigCover = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 1200, bitsPerSample: 8, samplesPerPixel: 4,
+                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+assert(coverImage(bigCover.representation(using: .png, properties: [:])!)!.size.width == CGFloat(coverPixels))
+print("Optimization checks passed")
+
+// Two players at once: each is an activity of its own, with its own cover and bars beside the notch.
+func playerTrack(_ app: String, playing: Bool = true, title: String = "t") -> Media {
+    Media(title: title + app, artist: "a", playing: playing, duration: 100, elapsed: 10, readAt: Date(), storeID: "", bundleID: app)
+}
+let duoApp = makeTestApp()
+duoApp.artworkSource = { _, done in done(nil) }
+var duoCommands: [Double] = []
+duoApp.sendSeek = { duoCommands.append($0) }
+duoApp.applyPlayers([playerTrack("com.apple.Music"), playerTrack("web.browser")])
+assert(duoApp.media?.bundleID == "com.apple.Music" && duoApp.others.map(\.media.bundleID) == ["web.browser"])
+assert(Set(duoApp.acts) == [.media, .otherMedia("web.browser")])
+duoApp.applyShape(); duoApp.refreshUI()
+let duoPlan = duoApp.makePlan()
+assert(duoPlan.left != duoPlan.right && App.isMedia(duoPlan.left) && App.isMedia(duoPlan.right))
+assert(duoApp.slotView(duoPlan.left!).view is MediaPairView && duoApp.slotView(duoPlan.right!).view is MediaPairView)
+assert(duoApp.slotView(duoPlan.left!).view !== duoApp.slotView(duoPlan.right!).view)
+assert((duoApp.slotView(.media).view as! MediaPairView).eq.source == "com.apple.Music")
+assert((duoApp.slotView(.otherMedia("web.browser")).view as! MediaPairView).eq.source == "web.browser")
+// the card of each shows its own track and controls only it
+duoApp.pinned = true; duoApp.selected = .otherMedia("web.browser"); duoApp.applyShape(); duoApp.refreshUI()
+assert(duoApp.body == .media && duoApp.c.titleL.stringValue == "tweb.browser" && !duoApp.supportsLyrics)
+duoApp.seek(to: 50)
+assert(duoApp.other("web.browser")?.media.elapsed == 50 && duoApp.media?.elapsed == 10 && duoCommands == [50])
+duoApp.selected = .media; duoApp.seekHoldUntil = .distantPast; duoApp.refreshUI()
+assert(duoApp.c.titleL.stringValue == "tcom.apple.Music" && duoApp.supportsLyrics && duoApp.shownMedia?.bundleID == "com.apple.Music")
+// the first one going away leaves the second in its place
+duoApp.missingPlayers["com.apple.Music"] = Date().addingTimeInterval(-10)
+duoApp.applyPlayers([playerTrack("web.browser")])
+assert(duoApp.media?.bundleID == "web.browser" && duoApp.others.isEmpty && duoApp.acts == [.media])
+assert(duoApp.slotItems[.otherMedia("web.browser")] == nil)
+// a player missing for a moment (a track change) is kept
+duoApp.applyPlayers([])
+assert(duoApp.media?.bundleID == "web.browser")
+// a paused newcomer starts nothing; a paused one is let go a moment after the island is closed
+duoApp.applyPlayers([playerTrack("web.browser"), playerTrack("com.apple.Music", playing: false)])
+assert(duoApp.others.isEmpty)
+duoApp.applyPlayers([playerTrack("web.browser"), playerTrack("com.apple.Music")])
+assert(duoApp.others.count == 1)
+duoApp.pinned = false; duoApp.applyShape()
+duoApp.dropPausedPlayers(now: Date().addingTimeInterval(10)); assert(duoApp.others.count == 1)     // it plays: it stays
+duoApp.others[0].media.playing = false; duoApp.dropPausedPlayers(now: Date().addingTimeInterval(10))
+assert(duoApp.others.isEmpty)
+// an app's sound may come from helpers with other names
+assert(AudioLevels.belongs(bundle: "company.thebrowser.browser.helper", path: "/Applications/Dia.app/Contents/x/Helper",
+                           responsibleBundle: nil, appPath: "/Applications/Dia.app", to: "company.thebrowser.dia"))
+assert(AudioLevels.belongs(bundle: "com.apple.WebKit.GPU", path: "/System/x", responsibleBundle: "com.apple.Safari",
+                           appPath: "/Applications/Safari.app", to: "com.apple.Safari"))
+assert(!AudioLevels.belongs(bundle: "com.apple.Music", path: "/System/Applications/Music.app/x", responsibleBundle: nil,
+                            appPath: "/Applications/Dia.app", to: "company.thebrowser.dia"))
+duoApp.media = nil; duoApp.refreshUI()
+print("Two player checks passed")

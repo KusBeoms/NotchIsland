@@ -31,6 +31,11 @@ clang -O2 -target "$TARGET" -c als_bridge.c -o build/als_bridge.o
 swiftc -O -target "$TARGET" ./*.swift build/als_bridge.o -import-objc-header als_bridge.h \
     -o "$APP/Contents/MacOS/NotchIsland"
 
+# The now-playing helper: a library /usr/bin/perl loads, so that it may talk to MediaRemote (see NowPlayingHelper.m).
+mkdir -p "$APP/Contents/Frameworks"
+clang -O2 -dynamiclib -fobjc-arc -target "$TARGET" -framework Foundation NowPlayingHelper.m -o "$APP/Contents/Frameworks/libnowplaying.dylib"
+cp Resources/now-playing.pl "$APP/Contents/Resources/"
+
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -70,6 +75,12 @@ KC="$HOME/Library/Keychains/notchisland-signing.keychain-db"
 IDENTITY="NotchIsland Local Signing"
 if [ -e "$KC" ] && security find-identity -p codesigning "$KC" 2>/dev/null | grep -q "$IDENTITY"; then
     security unlock-keychain -p "" "$KC"
+    # nested code first: the app's signature seals what is inside it
+    LIB="$APP/Contents/Frameworks/libnowplaying.dylib"
+    if ! codesign --force --options runtime --timestamp --sign "$IDENTITY" --keychain "$KC" "$LIB"; then
+        if [ "${RELEASE:-}" = "1" ]; then echo "RELEASE=1: the secure timestamp could not be obtained; refusing to sign without it" >&2; exit 1; fi
+        codesign --force --options runtime --timestamp=none --sign "$IDENTITY" --keychain "$KC" "$LIB"
+    fi
     if ! codesign "${SIGN_OPTS[@]}" --timestamp --sign "$IDENTITY" --keychain "$KC" "$APP"; then
         if [ "${RELEASE:-}" = "1" ]; then echo "RELEASE=1: the secure timestamp could not be obtained; refusing to sign without it" >&2; exit 1; fi
         echo "warning: no secure timestamp (offline?); signing without one. Do not publish this build (RELEASE=1 forbids it)." >&2
@@ -78,6 +89,7 @@ if [ -e "$KC" ] && security find-identity -p codesigning "$KC" 2>/dev/null | gre
     echo "signed with '$IDENTITY' (stable identity: the Accessibility permission survives rebuilds)"
 else
     if [ "${RELEASE:-}" = "1" ]; then echo "RELEASE=1: the signing identity '$IDENTITY' is missing; refusing to ship an ad-hoc build" >&2; exit 1; fi
+    codesign --force --sign - "$APP/Contents/Frameworks/libnowplaying.dylib"
     codesign "${SIGN_OPTS[@]}" --sign - "$APP"
     echo "warning: signed ad-hoc (not releasable: installed copies could not verify it); run ./make-signing-cert.sh once so the Accessibility permission survives rebuilds" >&2
 fi

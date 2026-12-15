@@ -57,7 +57,7 @@ enum Body { case none, hud, banner, alert, media, timer, file, drop, info, note 
 enum LevelKind { case volume, brightness }
 
 /// Everything that can be a live activity, in the order they are listed when several run at once.
-enum ActKind: Hashable { case media, timer, charging, lowBattery, airpods, privacy, calendar, transfer(Int), file(URL) }     // every file in the pocket, and every running transfer, is an activity
+enum ActKind: Hashable { case media, otherMedia(String), timer, charging, lowBattery, airpods, privacy, calendar, transfer(Int), file(URL) }     // every file in the pocket, every running transfer and every further player (by app) is an activity
 let allKinds: [ActKind] = [.media, .timer, .charging, .airpods, .lowBattery, .privacy, .calendar]
 
 /// The two small views an activity can be drawn with: a 24pt icon, and a detail (time, %, equalizer, ring).
@@ -65,8 +65,26 @@ final class SlotItem {
     let icon: NSView
     let detail: NSView
     let detailSize: CGSize
+    var pair: MediaPairView?        // a player's cover and bars side by side, for a side of the notch while two play
     init(icon: NSView, detail: NSView, detailSize: CGSize) { self.icon = icon; self.detail = detail; self.detailSize = detailSize }
     var pillWidth: CGFloat { 24 + 6 + detailSize.width }
+}
+
+/// One player's cover with its own bars beside it.
+final class MediaPairView: NSView {
+    static let size = CGSize(width: 50, height: 24)
+    let art = ArtView(radius: 6)
+    let eq = EqView()
+    init() {
+        super.init(frame: NSRect(origin: .zero, size: Self.size))
+        addSubview(art); addSubview(eq)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layout() {
+        super.layout()
+        art.frame = NSRect(x: 0, y: (bounds.height - 24) / 2, width: 24, height: 24)
+        eq.frame = NSRect(x: 30, y: (bounds.height - 16) / 2, width: 20, height: 16)
+    }
 }
 
 /// A soft shadow behind an island: a bigger view that draws the island's own shape with a blurred shadow.

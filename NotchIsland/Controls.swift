@@ -57,6 +57,16 @@ final class EqView: NSView {
     private var animating = false, fake = false
     private var timer: Timer?, quietSince: CFAbsoluteTime?, lastTick: CFTimeInterval = 0
     private var levels: [CGFloat] = [CGFloat](repeating: 0.3, count: 5)
+    private var audio = AudioLevels.shared
+    /// Whose sound the bars follow; nil: everything the Mac plays.
+    var source: String? {
+        didSet {
+            guard source != oldValue else { return }
+            let next = AudioLevels.of(source)
+            if animating { next.retain(); audio.release() }
+            audio = next
+        }
+    }
     /// How often the levels are read. The bars move between readings on the render server, so they stay smooth at the
     /// screen's own rate.
     private static let sample: CFTimeInterval = 1.0 / 30
@@ -93,20 +103,20 @@ final class EqView: NSView {
         }
         CATransaction.commit()
     }
-    deinit { if animating { AudioLevels.shared.release() }; timer?.invalidate() }
+    deinit { if animating { audio.release() }; timer?.invalidate() }
 
     func setPlaying(_ p: Bool) {
         if p == animating { return }
         dlog("EQ \(ObjectIdentifier(self).hashValue % 9973) setPlaying(\(p))")
         animating = p
         if p {
-            AudioLevels.shared.retain()
+            audio.retain()
             lastTick = 0
             let t = Timer(timeInterval: Self.sample, repeats: true) { [weak self] _ in self?.tick() }
             t.tolerance = 0.004
             RunLoop.main.add(t, forMode: .common); timer = t
         } else {
-            AudioLevels.shared.release()
+            audio.release()
             timer?.invalidate(); timer = nil
             setFake(false)
             levels = [CGFloat](repeating: 0.3, count: 5)
@@ -119,7 +129,7 @@ final class EqView: NSView {
         let now = CACurrentMediaTime()
         let dt = lastTick > 0 ? min(0.1, now - lastTick) : Self.sample
         lastTick = now
-        let a = AudioLevels.shared
+        let a = audio
         if a.fresh {
             setFake(false)
             glide(to: a.bands.map { 0.18 + 0.82 * CGFloat($0) }, rate: 0.55, dt: dt)
@@ -146,8 +156,10 @@ final class EqView: NSView {
     private func show(duration: CFTimeInterval, timing: CAMediaTimingFunction) {
         for i in 0..<5 {
             let bar = bars[i]
+            let height = max(0.12, min(1, levels[i]))
+            if abs(height - bar.transform.m22) < 0.01 { continue }       // as it is: no animation to add
             let from = bar.presentation()?.transform ?? bar.transform
-            let to = CATransform3DMakeScale(1, max(0.12, min(1, levels[i])), 1)
+            let to = CATransform3DMakeScale(1, height, 1)
             CATransaction.begin(); CATransaction.setDisableActions(true)
             bar.transform = to
             CATransaction.commit()
@@ -762,7 +774,7 @@ func makeSymbolButton(_ name: String, _ pt: CGFloat, _ tint: NSColor) -> NSButto
     let b = FeedbackButton()
     b.isBordered = false
     b.imagePosition = .imageOnly
-    b.imageScaling = .scaleNone
+    b.imageScaling = .scaleProportionallyDown      // .scaleNone cuts the glyph's top and bottom off on a scaled display
     b.contentTintColor = tint
     b.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: pt, weight: .bold))

@@ -7,9 +7,17 @@ import Foundation
 /// there long enough to cover a whole double tap (`SensorGestureRecognizer.doubleTapWindow`) and a hold.
 enum StepRate: Equatable {
     case full, idle, deepIdle
+    case sensorless      // at rest with the light sensor switched off: nothing has to be sampled
+    case hidden          // mirrored or locked: only timers and alerts are kept up to date
 
     var interval: TimeInterval {
-        switch self { case .full: return 1.0 / 60; case .idle: return 1.0 / 30; case .deepIdle: return 1.0 / 20 }
+        switch self {
+        case .full: return 1.0 / 60
+        case .idle: return 1.0 / 30
+        case .deepIdle: return 1.0 / 20
+        case .sensorless: return 1.0 / 4
+        case .hidden: return 1
+        }
     }
 }
 
@@ -22,8 +30,13 @@ enum StepRatePolicy {
     ///   - needsFull: something visible or moving (the existing `stepNeedsFullRate`)
     ///   - restingCollapsed: collapsed, nothing live, spring settled, nothing pinned
     ///   - sinceSensorActivity: seconds since the sensor last looked like a finger (or a gesture was pending)
-    static func rate(needsFull: Bool, restingCollapsed: Bool, sinceSensorActivity: TimeInterval) -> StepRate {
+    ///   - suppressed: the island's windows are off screen
+    ///   - canSleep: the light sensor is off and nothing near the island has to be followed
+    static func rate(needsFull: Bool, restingCollapsed: Bool, sinceSensorActivity: TimeInterval,
+                     suppressed: Bool = false, canSleep: Bool = false) -> StepRate {
+        if suppressed { return .hidden }
         if needsFull { return .full }
+        if canSleep { return .sensorless }
         if restingCollapsed && sinceSensorActivity >= activeHold { return .deepIdle }
         return .idle
     }
@@ -48,10 +61,15 @@ enum StepRatePolicy {
 enum MissionControlPolling {
     static let visibleInterval: TimeInterval = 0.2
     static let hiddenInterval: TimeInterval = 0.5
+    /// Entering Mission Control takes a gesture or a key: while there has been no input for `recentInput`, looking seldom is enough.
+    static let restingInterval: TimeInterval = 1
+    static let recentInput: TimeInterval = 2
 
-    static func shouldCheck(islandVisible: Bool, missionControlUp: Bool, sinceLast: TimeInterval, forced: Bool) -> Bool {
+    static func shouldCheck(islandVisible: Bool, missionControlUp: Bool, sinceLast: TimeInterval, forced: Bool,
+                            inputIdle: TimeInterval = 0) -> Bool {
         guard islandVisible || missionControlUp else { return false }
-        return forced || sinceLast >= (islandVisible ? visibleInterval : hiddenInterval)
+        let watching = inputIdle < recentInput ? visibleInterval : restingInterval
+        return forced || sinceLast >= (islandVisible ? watching : hiddenInterval)
     }
 }
 

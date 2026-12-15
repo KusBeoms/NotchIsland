@@ -12,7 +12,11 @@ extension App {
 
     private func heroViews(_ k: ActKind) -> (card: NSView?, slot: NSView?) {
         switch k {
-        case .media: return (c.art, slotItems[k]?.icon)
+        case .media, .otherMedia:
+            // the card has one cover: it is that of the player the card shows. Beside the notch it may sit in the pair.
+            let item = slotItems[k]
+            let paired = item?.pair.map { pair in usedViews.contains { $0 === pair } } ?? false
+            return (others.isEmpty || k == shownKind ? c.art : nil, paired ? item?.pair?.art : item?.icon)
         case .timer: return (c.tTime, slotItems[k]?.detail)
         case .file(let u): return (c.fileShown == u ? c.fIcon : nil, slotItems[k]?.icon)
         default: return (nil, nil)
@@ -26,7 +30,7 @@ extension App {
         for k in acts {
             let (card, slot) = heroViews(k)
             for v in [card, slot].compactMap({ $0 }) where v.window === panel && v.alphaValue > 0.5 && !v.isHiddenOrHasHiddenAncestor {
-                guard v === card || usedViews.contains(where: { $0 === v }) else { continue }
+                guard v === card || usedViews.contains(where: { $0 === v || $0 === v.superview }) else { continue }
                 result[k] = Hero(view: v, rect: heroRect(v))
                 break
             }

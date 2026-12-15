@@ -25,22 +25,27 @@ extension App {
 
     // MARK: actions
 
-    @objc func prevTapped() { if demoMedia { return }; sendMediaCommand(5); pollSoon() }
-    @objc func nextTapped() { if demoMedia { return }; sendMediaCommand(4); pollSoon() }
+    @objc func prevTapped() { if demoMedia { return }; sendPlayerCommand(5); pollSoon() }
+    @objc func nextTapped() { if demoMedia { return }; sendPlayerCommand(4); pollSoon() }
     @objc func playPauseTapped() {
         var wantPlay = true
-        if var m = media {                           // flip the icon at once; the poll after the command confirms it
+        if var m = shownMedia {                      // flip the icon at once; the poll after the command confirms it
             m.elapsed = m.elapsedNow; m.readAt = Date(); m.playing.toggle()
             wantPlay = m.playing
-            if m.playing { lastPlayingAt = Date() }
-            media = m
+            holdApp = m.bundleID
+            if m.playing {
+                if let app = controlledOther, let i = others.firstIndex(where: { $0.media.bundleID == app }) { others[i].lastPlayingAt = Date() }
+                else { lastPlayingAt = Date() }
+            }
+            shownMedia = m
         }
         if !demoMedia {
             playTapGeneration += 1
             let generation = playTapGeneration
             playHoldUntil = Date().addingTimeInterval(2.5)    // polls that still show the old state are ignored meanwhile
-            sendMediaCommand(wantPlay ? 0 : 1) { [weak self] in    // explicit play / pause: a toggle can land the wrong way
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.confirmPlayState(wantPlay, retry: true, generation: generation) }
+            sendPlayerCommand(wantPlay ? 0 : 1) { [weak self] in    // explicit play / pause: a toggle can land the wrong way
+                guard let self, !self.helper.alive else { return }  // the helper aims at that player and reports by itself
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.confirmPlayState(wantPlay, retry: true, generation: generation) }
             }
         }
         refreshUI()

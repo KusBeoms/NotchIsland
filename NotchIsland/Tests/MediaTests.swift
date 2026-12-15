@@ -32,5 +32,16 @@ struct MediaTests {
         media = try parse(json)
         assert(media.readAt == received)
         print("Playback sample timestamp, lyrics lead, pause, scrub and duration clamp checks passed")
+
+        // the helper's lines: every player, each with the time its position was true
+        let now = Date(timeIntervalSince1970: 2000)
+        let line = #"{"players":[{"app":"com.apple.Music","title":"A","artist":"B","duration":200,"elapsed":30,"at":1990,"rate":1,"id":"7"},{"app":"web","title":"C","rate":0,"at":0,"elapsed":5}]}"#
+        guard case .players(let players)? = parseHelperLine(line, receivedAt: now) else { fatalError("players") }
+        assert(players.map(\.bundleID) == ["com.apple.Music", "web"] && players[0].playing && !players[1].playing)
+        assert(players[0].elapsed(at: now) == 40 && players[0].storeID == "7" && players[1].readAt == now)
+        guard case .art(let app, let title, let data)? = parseHelperLine(#"{"art":{"app":"web","title":"C","data":"aGk="}}"#, receivedAt: now) else { fatalError("art") }
+        assert(app == "web" && title == "C" && data == Data("hi".utf8))
+        assert(parseHelperLine("garbage", receivedAt: now) == nil)
+        print("Now-playing helper line checks passed")
     }
 }
